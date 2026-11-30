@@ -11639,6 +11639,80 @@ def coach_cancel_one_session(
     return {"ok": True, "enrollment_id": enr.id, "original_date": original_date}
 
 
+def _personal_block_is_all_day(start: datetime, end: datetime) -> bool:
+    """True when block is midnight→midnight (exclusive end), i.e. full calendar day(s)."""
+    return (
+        start.hour == 0
+        and start.minute == 0
+        and start.second == 0
+        and end.hour == 0
+        and end.minute == 0
+        and end.second == 0
+        and end > start
+    )
+
+
+def _personal_block_out(row: CoachPersonalBlock) -> CoachPersonalBlockOut:
+    data = CoachPersonalBlockOut.model_validate(row)
+    data.all_day = _personal_block_is_all_day(row.start_at, row.end_at)
+    return data
+
+
+def _resolve_personal_block_interval(
+    payload: CoachPersonalBlockCreate,
+) -> tuple[datetime, datetime]:
+    """[F003][S003] Build start/end for same-day, 跨日 timed, or 全天 blocks."""
+    end_day = payload.end_day or payload.day
+    if end_day < payload.day:
+        raise HTTPException(status_code=400, detail="結束日期不可早於開始日期。")
+    if (end_day - payload.day).days > 60:
+        raise HTTPException(status_code=400, detail="跨日事項最長 60 日。")
+
+    if payload.all_day:
+        start = datetime.combine(payload.day, time(0, 0))
+        end = datetime.combine(end_day + timedelta(days=1), time(0, 0))
+        return start, end
+
+    start = datetime.combine(payload.day, time(payload.start_hour, payload.start_minute))
+    if payload.end_day is not None or payload.end_hour is not None or payload.end_minute is not None:
+        eh = payload.end_hour if payload.end_hour is not None else payload.start_hour
+        em = payload.end_minute if payload.end_minute is not None else payload.start_minute
+        end = datetime.combine(end_day, time(eh, em))
+        if end <= start:
+            raise HTTPException(status_code=400, detail="結束時間必須晚於開始時間。")
+        return start, end
+
+    duration = payload.duration_hours if payload.duration_hours is not None else 1.0
+    end = start + timedelta(hours=duration)
+    return start, end
+
+
+def _assert_personal_block_range_available(
+    db: Session,
+    coach_id: int,
+    start: datetime,
+    end: datetime,
+    *,
+    exclude_personal_block_id: int | None = None,
+) -> None:
+    """[F003][S003] Conflict-check every calendar day overlapped by a (possibly 跨日) block."""
+    cursor = start.date()
+    last = (end - timedelta(microseconds=1)).date() if end > start else start.date()
+    while cursor <= last:
+        day_start = max(start, datetime.combine(cursor, time(0, 0)))
+        day_end = min(end, datetime.combine(cursor + timedelta(days=1), time(0, 0)))
+        if day_start < day_end:
+            _assert_coach_slot_available(
+                db,
+                coach_id,
+                cursor,
+                day_start,
+                day_end,
+                exclude_personal_block_id=exclude_personal_block_id,
+            )
+        cursor += timedelta(days=1)
+
+
 @app.get("/api/coach/personal-blocks", response_model=list[CoachPersonalBlockOut])
 def coach_list_personal_blocks(
     coach_id: int | None = None,
@@ -11661,7 +11735,7 @@ def coach_list_personal_blocks(
         if to_date is not None:
             q = q.filter(CoachPersonalBlock.start_at <= datetime.combine(to_date, time(23, 59, 59)))
     rows = q.order_by(CoachPersonalBlock.start_at.asc()).all()
-    return [CoachPersonalBlockOut.model_validate(r) for r in rows]
+    return [_personal_block_out(r) for r in rows]
 
 
 @app.post("/api/coach/personal-blocks", response_model=CoachPersonalBlockOut)
@@ -11670,12 +11744,14 @@ def coach_create_personal_block(
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_staff_for_coach_routes),
 ) -> CoachPersonalBlockOut:
-    """[F003][S003] Create a private calendar block — 其他事項 or 新學生試堂."""
+    """[F003][S003] Create a private calendar block — 其他事項（可跨日）or 新學生試堂."""
     cid = _resolve_coach_id_param(db, user, payload.coach_id)
     kind = payload.kind if payload.kind in ("personal", "trial") else "personal"
     title = (payload.title or "").strip()
     student_phone = None
     if kind == "trial":
+        if payload.all_day or (payload.end_day is not None and payload.end_day != payload.day):
+            raise HTTPException(status_code=400, detail="試堂不可跨日，請選單一日期時段。")
         if len(title) < 2:
             raise HTTPException(status_code=400, detail="請輸入試堂學生姓名。")
         digits = "".join(ch for ch in (payload.student_phone or "") if ch.isdigit())
@@ -11684,10 +11760,9 @@ def coach_create_personal_block(
         student_phone = digits
     else:
         title = title or "其他事項"
-    start = datetime.combine(payload.day, time(payload.start_hour, payload.start_minute))
-    end = start + timedelta(hours=payload.duration_hours)
+    start, end = _resolve_personal_block_interval(payload)
     _assert_initial_staff_booking(start, end)
-    _assert_coach_slot_available(db, cid, payload.day, start, end)
+    _assert_personal_block_range_available(db, cid, start, end)
     row = CoachPersonalBlock(
         coach_id=cid,
         title=title,
@@ -11700,7 +11775,7 @@ def coach_create_personal_block(
     db.add(row)
     db.commit()
     db.refresh(row)
-    return CoachPersonalBlockOut.model_validate(row)
+    return _personal_block_out(row)
 
 
 @app.delete("/api/coach/personal-blocks/{block_id}")

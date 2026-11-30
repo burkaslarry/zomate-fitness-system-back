@@ -1101,12 +1101,20 @@ class WhatsAppTestSendBody(BaseModel):
 
 
 class CoachPersonalBlockCreate(BaseModel):
-    """[F003][S003] Coach private calendar block（其他事項）or 新學生試堂."""
+    """[F003][S003] Coach private calendar block（其他事項）or 新學生試堂.
+
+    Same-day timed: day + start_hour/minute + duration_hours (legacy).
+    Cross-day / 跨日: set end_day (and end_hour/minute), or all_day=True.
+    """
 
     day: date
-    start_hour: int = Field(ge=0, le=23)
+    start_hour: int = Field(default=0, ge=0, le=23)
     start_minute: int = Field(default=0, ge=0, le=59)
-    duration_hours: float = Field(default=1.0, ge=0.5, le=8.0)
+    duration_hours: float | None = Field(default=1.0, ge=0.5, le=8.0)
+    end_day: date | None = None
+    end_hour: int | None = Field(default=None, ge=0, le=23)
+    end_minute: int | None = Field(default=None, ge=0, le=59)
+    all_day: bool = False
     title: str = Field(default="其他事項", min_length=1, max_length=200)
     notes: str | None = Field(default=None, max_length=500)
     kind: Literal["personal", "trial"] = "personal"
@@ -1123,6 +1131,7 @@ class CoachPersonalBlockOut(BaseModel):
     student_phone: str | None = None
     start_at: datetime
     end_at: datetime
+    all_day: bool = False
     created_at: datetime
 
     class Config:
