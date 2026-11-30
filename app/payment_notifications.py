@@ -38,8 +38,11 @@ from .whatsapp_templates import (
     build_payment_context,
     count_course_checkins,
     derive_payment_amounts,
+    display_phone,
     format_lesson_datetime,
+    format_students_contact_line,
     get_template_body,
+    pack_student_contact_fields,
     render_whatsapp_template,
     resolve_payment_template_key,
     sum_installment_paid_amount,
@@ -460,6 +463,16 @@ def send_payment_whatsapp_notifications(
         br = db.get(Branch, enr.branch_id)
         branch_code = br.code if br else None
 
+    # [F002][S003] Resolve 一對二 before render so student + coach messages list both members.
+    duo_group = None
+    if installment_plan_id is not None:
+        plan = db.get(InstallmentPlan, installment_plan_id)
+        if plan is not None:
+            duo_group = duo_group_for_legacy_category(db, plan.enrollment_id)
+    elif enr is not None:
+        duo_group = duo_group_for_legacy_category(db, enr.legacy_category_enrollment_id)
+    duo_contacts = duo_whatsapp_contacts(db, duo_group, branch_code=branch_code)
+
     ctx = build_payment_context(
         student=student,
         course_title=course_title,
@@ -473,6 +486,7 @@ def send_payment_whatsapp_notifications(
         amount_owing=owing,
         installment_notes=installment_notes,
         student_display_name=format_student_display_name(student, branch_code),
+        duo_contacts=duo_contacts,
     )
 
     student_key = resolve_payment_template_key(
@@ -529,13 +543,6 @@ def send_payment_whatsapp_notifications(
         }
 
     # [F002][S003] 一對二 only — duplicate student payment WhatsApp to companion B.
-    duo_group = None
-    if installment_plan_id is not None:
-        plan = db.get(InstallmentPlan, installment_plan_id)
-        if plan is not None:
-            duo_group = duo_group_for_legacy_category(db, plan.enrollment_id)
-    elif enr is not None:
-        duo_group = duo_group_for_legacy_category(db, enr.legacy_category_enrollment_id)
     if duo_group is not None:
         for peer_id in duo_member_student_ids(duo_group):
             if int(peer_id) == int(student.id):
@@ -555,6 +562,29 @@ def send_payment_whatsapp_notifications(
             )
 
     return result
+
+
+def duo_whatsapp_contacts(
+    db: Session,
+    group,
+    *,
+    branch_code: str | None = None,
+) -> list[tuple[str, str]] | None:
+    """[F002][S003] Primary then partner as (display_name, phone) for WhatsApp fields."""
+    if group is None:
+        return None
+    contacts: list[tuple[str, str]] = []
+    for sid in duo_member_student_ids(group):
+        member = db.get(Student, int(sid))
+        if member is None:
+            continue
+        contacts.append(
+            (
+                format_student_display_name(member, branch_code),
+                display_phone(member.phone),
+            )
+        )
+    return contacts or None
 
 
 def branch_code_prefix(branch_code: str | None) -> str:
@@ -607,9 +637,15 @@ def send_schedule_booking_whatsapp(
         br = db.get(Branch, enrollment.branch_id)
         branch_code = br.code if br else None
     student_label = format_student_display_name(student, branch_code)
-    phone_display = "".join(ch for ch in (student.phone or "") if ch.isdigit())
-    if len(phone_display) == 11 and phone_display.startswith("852"):
-        phone_display = phone_display[3:]
+    phone_display = display_phone(student.phone)
+    duo_group = duo_group_for_legacy_category(db, enrollment.legacy_category_enrollment_id)
+    duo_contacts = duo_whatsapp_contacts(db, duo_group, branch_code=branch_code)
+    if duo_contacts:
+        packed_name, packed_phone = pack_student_contact_fields(duo_contacts)
+        students_line = format_students_contact_line(duo_contacts)
+    else:
+        packed_name, packed_phone = student_label, phone_display or (student.phone or "")
+        students_line = f"{packed_name}（{packed_phone}）"
     attended_display, remaining = whatsapp_lesson_counts(db, student.id, enrollment)
     payment_state = course_payment_state(enrollment)
     if getattr(enrollment, "legacy_category_enrollment_id", None):
@@ -624,7 +660,7 @@ def send_schedule_booking_whatsapp(
     pin = str(enrollment.checkin_pin or "—")
     msg = (
         f"【Zomate 開課】{enrollment.title}\n"
-        f"{student_label}（{phone_display or student.phone}）\n"
+        f"{students_line}\n"
         f"課堂 PIN：{pin}\n"
         f"上堂時間 : {lesson_when}\n"
         f"教練 : {coach_name}\n"
@@ -633,6 +669,18 @@ def send_schedule_booking_whatsapp(
         f"付款狀態: {payment_status}\n"
         "如需要改期，請於24小時前通知教練"
     )
+    student_ctx = {
+        "student_name": packed_name,
+        "student_phone": packed_phone,
+        "course_title": enrollment.title,
+        "pin": pin,
+        "next_lesson_date": lesson_when,
+        "coach_name": coach_name,
+        "lessons_attended": str(attended_display),
+        "lessons_remaining": str(remaining),
+        "payment_status": payment_status,
+        "branch_code": branch_code or "",
+    }
     result: dict[str, Any] = {"student": None, "coach": None}
     log_whatsapp_fn(
         db,
@@ -640,29 +688,20 @@ def send_schedule_booking_whatsapp(
         student.phone,
         msg,
         template_key="schedule_booking_student",
-        template_context={
-            "student_name": student_label,
-            "course_title": enrollment.title,
-            "pin": pin,
-            "next_lesson_date": lesson_when,
-            "coach_name": coach_name,
-            "lessons_attended": str(attended_display),
-            "lessons_remaining": str(remaining),
-            "payment_status": payment_status,
-            "branch_code": branch_code or "",
-        },
+        template_context=student_ctx,
     )
     result["student"] = {
         "recipient": student.phone,
         "message": msg,
         "wa_me_url": wa_me_link(student.phone, msg),
         "template_key": "schedule_booking_student",
+        "template_context": student_ctx,
     }
     if notify_coach and coach and (coach.phone or "").strip():
         # [F005][S003] Match docs/reminder_coach.txt「教練booking」(no PIN).
         coach_msg = (
             f"【Zomate 開課】{enrollment.title}\n"
-            f"{student_label}（{phone_display or student.phone}）\n"
+            f"{students_line}\n"
             f"上堂時間 : {lesson_when}\n"
             f"教練 : {coach_name}\n"
             f"已上堂數: {attended_display}\n"
@@ -677,8 +716,8 @@ def send_schedule_booking_whatsapp(
             coach_msg,
             template_key="schedule_booking_coach",
             template_context={
-                "student_name": student_label,
-                "student_phone": phone_display or (student.phone or ""),
+                "student_name": packed_name,
+                "student_phone": packed_phone,
                 "course_title": enrollment.title,
                 "next_lesson_date": lesson_when,
                 "coach_name": coach_name,
@@ -693,7 +732,6 @@ def send_schedule_booking_whatsapp(
             "wa_me_url": wa_me_link(coach.phone, coach_msg),
             "template_key": "schedule_booking_coach",
         }
-    duo_group = duo_group_for_legacy_category(db, enrollment.legacy_category_enrollment_id)
     if duo_group is not None and result.get("student"):
         student_msg = str(result["student"].get("message") or msg)
         for peer_id in duo_member_student_ids(duo_group):
@@ -877,9 +915,19 @@ def send_checkin_coach_whatsapp(
     # Coach must see remaining for the package the student just checked into — never account total.
     when = _checkin_whatsapp_clock(checked_in_at)
     phone_display = _student_phone_display(student)
+    duo_group = duo_group_for_legacy_category(db, enrollment.legacy_category_enrollment_id)
+    duo_contacts = duo_whatsapp_contacts(db, duo_group, branch_code=None)
+    if duo_contacts:
+        packed_name, packed_phone = pack_student_contact_fields(duo_contacts)
+        students_line = format_students_contact_line(duo_contacts)
+        checkin_who = f"學生：{students_line} — {student.full_name} 已成功簽到。"
+    else:
+        packed_name = student.full_name or "—"
+        packed_phone = phone_display or (student.phone or "")
+        checkin_who = f"學生：{packed_name}（{packed_phone}）已成功簽到。"
     msg = (
         f"【Zomate 教練簽到通知】\n"
-        f"學生：{student.full_name}（{phone_display or student.phone}）已成功簽到。\n"
+        f"{checkin_who}\n"
         f"課程：{enrollment.title}\n"
         f"簽到時間（香港）：{when}\n"
         f"本課程已上：{attended_display} 堂\n"
@@ -894,8 +942,8 @@ def send_checkin_coach_whatsapp(
         template_key="checkin_coach",
         template_context={
             # Keys match Meta zomate_checkin_coach body_params.
-            "student_name": student.full_name,
-            "student_phone": phone_display or (student.phone or ""),
+            "student_name": packed_name,
+            "student_phone": packed_phone,
             "course_title": enrollment.title,
             "checkin_time": when,
             "lesson_balance": format_lesson_credits(float(selected_remaining)),

@@ -168,6 +168,40 @@ def _display_phone(phone: str) -> str:
     return phone.strip()
 
 
+def display_phone(phone: str | None) -> str:
+    """[F005][S003] Public HK local-8 display for WhatsApp student contact lines."""
+    return _display_phone(phone or "")
+
+
+def pack_student_contact_fields(contacts: list[tuple[str, str]]) -> tuple[str, str]:
+    """[F002][S003] Pack 1–N (name, phone) into ``student_name`` / ``student_phone``.
+
+    Templates render ``學生：{{student_name}}（{{student_phone}}）``.
+    One student → ``學生：A（pa）``.
+    Two students → ``學生：A（pa）、B（pb）`` (name field holds all but the last phone).
+    """
+    cleaned: list[tuple[str, str]] = []
+    for raw_name, raw_phone in contacts:
+        name = (raw_name or "").strip() or "—"
+        phone = (raw_phone or "").strip() or "—"
+        cleaned.append((name, phone))
+    if not cleaned:
+        return "—", "—"
+    if len(cleaned) == 1:
+        return cleaned[0]
+    *head, (last_name, last_phone) = cleaned
+    name_field = "、".join(f"{n}（{p}）" for n, p in head) + f"、{last_name}"
+    return name_field, last_phone
+
+
+def format_students_contact_line(contacts: list[tuple[str, str]]) -> str:
+    """[F002][S003] Full ``Name（phone）`` list for free-form WhatsApp bodies."""
+    name, phone = pack_student_contact_fields(contacts)
+    if not contacts or len(contacts) == 1:
+        return f"{name}（{phone}）"
+    return f"{name}（{phone}）"
+
+
 def _ordinal_en(n: int) -> str:
     if 10 <= n % 100 <= 20:
         suffix = "th"
@@ -224,12 +258,22 @@ def build_payment_context(
     amount_owing: float | None,
     installment_notes: str,
     student_display_name: str | None = None,
+    duo_contacts: list[tuple[str, str]] | None = None,
 ) -> dict[str, str]:
-    """[F005][S003] Context map for template rendering."""
+    """[F005][S003] Context map for template rendering.
+
+    When ``duo_contacts`` is set (一對二), ``student_name`` / ``student_phone`` list
+    both members so coach and student WhatsApp show both names and phones.
+    """
+    if duo_contacts:
+        student_name, student_phone = pack_student_contact_fields(duo_contacts)
+    else:
+        student_name = student_display_name or student.full_name or "—"
+        student_phone = _display_phone(student.phone)
     return {
         "course_title": course_title or "—",
-        "student_name": (student_display_name or student.full_name or "—"),
-        "student_phone": _display_phone(student.phone),
+        "student_name": student_name,
+        "student_phone": student_phone,
         "pin": pin or "—",
         "next_lesson_date": next_lesson_date or "—",
         "lessons_attended": str(max(0, lessons_attended)),

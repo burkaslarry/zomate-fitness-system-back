@@ -152,18 +152,20 @@ def notify_duo_partner_student_whatsapp(
     template_key: str | None,
     template_context: dict[str, str] | None,
 ) -> None:
-    """[F002][S003] Send the same student-facing WhatsApp to the other 一對二 member."""
+    """[F002][S003] Send the same student-facing WhatsApp to the other 一對二 member.
+
+    Keep both students' names and phones in the body — do not swap to recipient-only.
+    """
     if int(recipient.id) == int(triggering_student.id):
         return
     if not (recipient.phone or "").strip():
         return
     partner_ctx = dict(template_context or {})
-    partner_ctx["student_name"] = (recipient.full_name or "").strip() or partner_ctx.get("student_name", "—")
     log_whatsapp_fn(
         db,
         recipient,
         recipient.phone,
-        message.replace(triggering_student.full_name or "", recipient.full_name or ""),
+        message,
         template_key=template_key,
         template_context=partner_ctx,
     )
@@ -274,6 +276,7 @@ def duo_meta_for_category_row(
         "primary_student_id": group.primary_student_id,
         "primary_student_name": primary.full_name if primary else "—",
         "primary_student_hkid": (primary.hkid or "").strip() if primary else None,
+        "primary_student_phone": primary.phone if primary else None,
         "partner_student_id": group.partner_student_id,
         "partner_student_name": partner.full_name if partner else "—",
         "partner_student_hkid": (partner.hkid or "").strip() if partner else None,
