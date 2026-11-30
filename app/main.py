@@ -6861,8 +6861,21 @@ def admin_installments(
     return {"rows": rows, "summary": summary}
 
 
-def _resolve_legacy_shell_coach_branch(db: Session, student: Student) -> tuple[int, int]:
+def _resolve_legacy_shell_coach_branch(
+    db: Session, student: Student, *, preferred_coach_id: int | None = None
+) -> tuple[int, int]:
     """[F004][S002] Pick coach_id + branch_id for a PIN shell when no schedule exists yet."""
+    if preferred_coach_id is not None:
+        coach = db.get(Coach, int(preferred_coach_id))
+        if (
+            coach is not None
+            and coach.active
+            and not _is_deleted(db, "coaches", coach.id)
+            and coach.branch_id
+        ):
+            branch_id = int(student.branch_id or coach.branch_id)
+            return int(coach.id), branch_id
+        raise HTTPException(status_code=400, detail="Invalid or inactive coach_id.")
     deleted_e = _deleted_course_enrollment_ids()
     existing = (
         db.query(CourseEnrollment)
@@ -6930,7 +6943,11 @@ def _sync_legacy_shell_total_lessons(
 
 
 def _ensure_legacy_category_course_enrollment(
-    db: Session, category: CategoryEnrollment, student: Student
+    db: Session,
+    category: CategoryEnrollment,
+    student: Student,
+    *,
+    preferred_coach_id: int | None = None,
 ) -> CourseEnrollment:
     """[F004][S002] Reuse or create a shell CourseEnrollment so confirm WhatsApp can unlock a PIN."""
     existing_rows = (
@@ -6941,6 +6958,14 @@ def _ensure_legacy_category_course_enrollment(
     )
     for row in existing_rows:
         if not _is_deleted(db, "course_enrollments", row.id):
+            # [F004][S002] Admin may change responsible coach on category upsert.
+            if preferred_coach_id is not None and int(row.coach_id) != int(preferred_coach_id):
+                cid, bid = _resolve_legacy_shell_coach_branch(
+                    db, student, preferred_coach_id=preferred_coach_id
+                )
+                row.coach_id = cid
+                row.branch_id = bid
+                db.add(row)
             # [F004][S002] Always resync remaining when Admin changes 總堂／以上堂數.
             return _sync_legacy_shell_total_lessons(db, row, category, student)
 
@@ -6953,7 +6978,9 @@ def _ensure_legacy_category_course_enrollment(
     cat_name = cat.course_category.name if getattr(cat, "course_category", None) else "課程"
     title = f"{cat_name}（舊 package）"
     remaining = _legacy_shell_remaining_lessons(db, category, student)
-    coach_id, branch_id = _resolve_legacy_shell_coach_branch(db, student)
+    coach_id, branch_id = _resolve_legacy_shell_coach_branch(
+        db, student, preferred_coach_id=preferred_coach_id
+    )
     placeholder_day = date.today() + timedelta(days=7)
     start = datetime.combine(placeholder_day, time(10, 0))
     end = start + timedelta(hours=1)
@@ -7473,7 +7500,11 @@ def _apply_category_prior_lessons(
 
 
 def _category_enrollment_pin_shell_fields(
-    db: Session, enrollment: CategoryEnrollment, student: Student
+    db: Session,
+    enrollment: CategoryEnrollment,
+    student: Student,
+    *,
+    preferred_coach_id: int | None = None,
 ) -> dict:
     """[F004][S002] Ensure a usable PIN shell after Admin saves an active package with remaining lessons.
 
@@ -7485,7 +7516,9 @@ def _category_enrollment_pin_shell_fields(
     remaining = max(0, int(enrollment.total_lessons or 0) - prior)
     if remaining <= 0:
         return {}
-    course = _ensure_legacy_category_course_enrollment(db, enrollment, student)
+    course = _ensure_legacy_category_course_enrollment(
+        db, enrollment, student, preferred_coach_id=preferred_coach_id
+    )
     return {
         "course_enrollment_id": course.id,
         "checkin_pin": course.checkin_pin,
@@ -7505,7 +7538,9 @@ def admin_upsert_category_enrollment(
     cat = db.get(CourseCategory, payload.course_category_id)
     if not cat or cat.is_deleted:
         raise HTTPException(status_code=400, detail="Invalid or hidden course category.")
+    _assert_coach_teaches_category(db, int(payload.coach_id), int(payload.course_category_id))
     role = user.role.lower()
+    preferred_coach_id = int(payload.coach_id)
     existing = (
         db.query(CategoryEnrollment)
         .filter(
@@ -7535,7 +7570,9 @@ def admin_upsert_category_enrollment(
             enrollment=existing,
             partner_phone=payload.partner_phone,
         )
-        pin_fields = _category_enrollment_pin_shell_fields(db, existing, student)
+        pin_fields = _category_enrollment_pin_shell_fields(
+            db, existing, student, preferred_coach_id=preferred_coach_id
+        )
         db.commit()
         return {
             "enrollment_id": existing.id,
@@ -7588,7 +7625,9 @@ def admin_upsert_category_enrollment(
             ),
         )
     )
-    pin_fields = _category_enrollment_pin_shell_fields(db, enr, student)
+    pin_fields = _category_enrollment_pin_shell_fields(
+        db, enr, student, preferred_coach_id=preferred_coach_id
+    )
     db.commit()
     db.refresh(enr)
     return {

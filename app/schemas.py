@@ -1008,6 +1008,8 @@ class CourseCategoryCreate(BaseModel):
 
 class StudentCategoryEnrollmentCreate(BaseModel):
     course_category_id: int
+    # [F004][S002] Legacy PIN shell / WhatsApp 待教練安排 — staff picks responsible coach.
+    coach_id: int = Field(ge=1)
     total_lessons: int = Field(ge=1, le=999)
     # Admin may split a paper package into any number of periods (bounded by total lessons).
     total_installments: int = Field(default=3, ge=1, le=999)
