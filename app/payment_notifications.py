@@ -42,6 +42,7 @@ from .whatsapp_templates import (
     get_template_body,
     render_whatsapp_template,
     resolve_payment_template_key,
+    sum_installment_paid_amount,
     sum_receipt_amounts,
     whatsapp_lesson_counts,
 )
@@ -377,45 +378,63 @@ def send_payment_whatsapp_notifications(
         is_installment=is_installment,
     )
     if enr is not None:
-        # [F005][S003] Never put another enrollment's money into this course's notification.
-        paid_amt = (
-            float(amount)
-            if amount is not None and float(amount) > 0
-            else payment_state.get("last_amount")
-        )
-        total_amt = payment_state.get("total_amount")
-        if total_amt is None and segment_dicts and all(s.get("amount_hkd") is not None for s in segment_dicts):
-            total_amt = sum(float(s["amount_hkd"]) for s in segment_dicts)
-        if total_amt is None and installment_plan_id is not None and inst_payments:
-            plan_total = sum(float(p.amount or 0) for p in inst_payments if p.amount)
+        if installment_plan_id is not None and inst_payments:
+            # [F004][S002] Category / 舊 package — live installment rows beat stale payment_state_json.
+            plan_total = sum(
+                float(p.amount or 0)
+                for p in inst_payments
+                if p.amount is not None and float(p.amount) > 0
+            )
             if plan_total > 0:
                 total_amt = plan_total
-        if (paid_amt is None or float(paid_amt or 0) <= 0) and installment_no is not None and inst_payments:
-            row = next((p for p in inst_payments if int(p.installment_no) == int(installment_no)), None)
-            if row is not None and row.amount and float(row.amount) > 0:
-                paid_amt = float(row.amount)
-        # Confirmed payments + pending checkout amounts (e.g. 第1期 recorded but not Admin-confirmed).
-        paid_total = float(payment_state.get("paid_total") or 0)
-        pending = payment_state.get("pending_payments") or {}
-        pending_sum = 0.0
-        if isinstance(pending, dict):
-            for row in pending.values():
-                if isinstance(row, dict) and row.get("amount") is not None:
-                    try:
-                        pending_sum += float(row["amount"])
-                    except (TypeError, ValueError):
-                        pass
-        seg_paid = sum(
-            float(s.get("amount_hkd") or 0)
-            for s in segment_dicts
-            if s.get("paid") and s.get("amount_hkd") is not None
-        )
-        effective_paid = max(paid_total, pending_sum, seg_paid)
-        if amount is not None:
-            effective_paid = max(effective_paid, float(amount))
-        if paid_amt is None and effective_paid > 0:
-            paid_amt = effective_paid
-        owing = max(0.0, float(total_amt) - effective_paid) if total_amt is not None else None
+            elif payment_state.get("total_amount") is not None:
+                total_amt = float(payment_state["total_amount"])
+            inst_paid = sum_installment_paid_amount(inst_payments)
+            effective_paid = inst_paid
+            if amount is not None and float(amount) > 0:
+                effective_paid = max(effective_paid, float(amount))
+            paid_amt = (
+                float(amount)
+                if amount is not None and float(amount) > 0
+                else (inst_paid if inst_paid > 0 else payment_state.get("last_amount"))
+            )
+            owing = max(0.0, float(total_amt) - effective_paid) if total_amt is not None else None
+        else:
+            # [F005][S003] Never put another enrollment's money into this course's notification.
+            paid_amt = (
+                float(amount)
+                if amount is not None and float(amount) > 0
+                else payment_state.get("last_amount")
+            )
+            total_amt = payment_state.get("total_amount")
+            if total_amt is None and segment_dicts and all(s.get("amount_hkd") is not None for s in segment_dicts):
+                total_amt = sum(float(s["amount_hkd"]) for s in segment_dicts)
+            if (paid_amt is None or float(paid_amt or 0) <= 0) and installment_no is not None and inst_payments:
+                row = next((p for p in inst_payments if int(p.installment_no) == int(installment_no)), None)
+                if row is not None and row.amount and float(row.amount) > 0:
+                    paid_amt = float(row.amount)
+            # Confirmed payments + pending checkout amounts (e.g. 第1期 recorded but not Admin-confirmed).
+            paid_total = float(payment_state.get("paid_total") or 0)
+            pending = payment_state.get("pending_payments") or {}
+            pending_sum = 0.0
+            if isinstance(pending, dict):
+                for row in pending.values():
+                    if isinstance(row, dict) and row.get("amount") is not None:
+                        try:
+                            pending_sum += float(row["amount"])
+                        except (TypeError, ValueError):
+                            pass
+            seg_paid = sum(
+                float(s.get("amount_hkd") or 0)
+                for s in segment_dicts
+                if s.get("paid") and s.get("amount_hkd") is not None
+            )
+            effective_paid = max(paid_total, pending_sum, seg_paid)
+            if amount is not None:
+                effective_paid = max(effective_paid, float(amount))
+            if paid_amt is None and effective_paid > 0:
+                paid_amt = effective_paid
+            owing = max(0.0, float(total_amt) - effective_paid) if total_amt is not None else None
     payment_status = _payment_status_label(is_installment, receipt_confirmed, segments)
     if receipt_confirmed and is_installment and payment_state.get("last_installment_no"):
         last_no = payment_state["last_installment_no"]
