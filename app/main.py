@@ -241,6 +241,7 @@ from .lesson_credits import (
     format_lesson_credits,
     interval_credit_hours,
     lesson_credits_available,
+    package_session_count,
     quantize_lesson_credits,
     student_scheduled_unredeemed_credits,
 )
@@ -11244,13 +11245,25 @@ def coach_book_category_session(
     coach = db.get(Coach, cid)
     if coach is None or coach.branch_id is None:
         raise HTTPException(status_code=400, detail="教練未設定分校，請先由 Admin 設定。")
+    duration = quantize_lesson_credits(float(payload.duration_hours))
     start = datetime.combine(payload.day, time(payload.start_hour, payload.start_minute))
-    end = start + timedelta(hours=payload.duration_hours)
+    end = start + timedelta(hours=duration)
     _assert_initial_staff_booking(start, end)
     _assert_coach_slot_available(
         db, cid, payload.day, start, end, allow_lesson_overlap=True
     )
-    lesson_dates = enumerate_lesson_dates(payload.day, [payload.day.weekday()], remaining)
+    if duration > float(remaining) + 1e-9:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"此舊 package 只剩 {format_lesson_credits(float(remaining))} 堂，"
+                f"唔夠排 {format_lesson_credits(duration)} 小時。"
+            ),
+        )
+    # [F003][S003] Paper import already credited the ledger; hold only this first slot.
+    _assert_booking_lesson_credits(db, student, duration)
+    session_count = max(1, package_session_count(float(remaining), duration))
+    lesson_dates = enumerate_lesson_dates(payload.day, [payload.day.weekday()], session_count)
     if not lesson_dates:
         raise HTTPException(status_code=400, detail="Could not schedule lessons from the given day.")
     title = f"{cat.course_category.name}（舊 package）"
@@ -11376,31 +11389,32 @@ def coach_confirm_enrollment_schedule(
     if enr.coach_time_confirmed:
         raise HTTPException(status_code=400, detail="請喺日曆揀指定一堂改期；系統不會一次改動整個課程。")
     first_day = payload.day
+    duration = quantize_lesson_credits(float(payload.duration_hours))
     start = datetime.combine(first_day, time(payload.start_hour, payload.start_minute))
-    end = start + timedelta(hours=payload.duration_hours)
+    end = start + timedelta(hours=duration)
     _assert_initial_staff_booking(start, end)
     _assert_coach_slot_available(db, cid, first_day, start, end, exclude_enrollment_id=enr.id, allow_lesson_overlap=True)
-    # [F003][S002] First booking uses coach-picked calendar day (not legacy placeholder weekday).
-    ws_raw = [first_day.weekday()]
-    lesson_dates = enumerate_lesson_dates(first_day, ws_raw, enr.total_lessons)
-    if not lesson_dates:
-        raise HTTPException(status_code=400, detail="Could not schedule lessons from the given day.")
     student = db.get(Student, enr.student_id)
     if student is None:
         raise HTTPException(status_code=404, detail="Student not found.")
-    series_credits = quantize_lesson_credits(payload.duration_hours * len(lesson_dates))
-    held = student_scheduled_unredeemed_credits(db, student.id, exclude_enrollment_id=enr.id)
-    balance = _lesson_balance_sum(db, student.id)
-    if balance < held + series_credits - 1e-9:
-        available = quantize_lesson_credits(balance - held)
+    package_credits = float(enr.total_lessons or 0)
+    if duration > package_credits + 1e-9:
         raise HTTPException(
             status_code=400,
             detail=(
-                f"餘額不足：尚可排 {format_lesson_credits(available)} 堂，"
-                f"此課程 {len(lesson_dates)} 堂 × {format_lesson_credits(payload.duration_hours)} 小時"
-                f" 共需 {format_lesson_credits(series_credits)} 堂。"
+                f"此課程只剩 {format_lesson_credits(package_credits)} 堂，"
+                f"唔夠排 {format_lesson_credits(duration)} 小時。"
             ),
         )
+    # [F003][S003] First confirm books ONE slot only (1.5h = 1.5 堂). Do not reserve
+    # duration × total_lessons; later sessions use 排下一堂 + _assert_booking_lesson_credits.
+    _assert_booking_lesson_credits(db, student, duration, exclude_enrollment_id=enr.id)
+    # [F003][S002] First booking uses coach-picked calendar day (not legacy placeholder weekday).
+    ws_raw = [first_day.weekday()]
+    session_count = max(1, package_session_count(package_credits, duration))
+    lesson_dates = enumerate_lesson_dates(first_day, ws_raw, session_count)
+    if not lesson_dates:
+        raise HTTPException(status_code=400, detail="Could not schedule lessons from the given day.")
     enr.lesson_weekdays = ",".join(str(w) for w in ws_raw)
     enr.series_start_date = first_day
     enr.series_end_date = lesson_dates[-1]

@@ -1,12 +1,14 @@
 """[F007][S002]
 Feature: Lesson ledger (fractional credits)
 Step: 0.5-lesson quantize, session duration → credit, booking availability
-Logic: 1 hour of class = 1 lesson credit; ledger may show 9.5 堂.
+Logic: 1 hour of class = 1 lesson credit (1.5h slot = 1.5 堂). First booking
+       holds only that one slot; later lessons are booked one-by-one.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime
+from math import floor
 
 from sqlalchemy.orm import Session
 
@@ -43,6 +45,18 @@ def allowed_duration_hours(available_credits: float) -> list[float]:
     """[F003][S003] Durations coach may pick given remaining + unbooked credits."""
     cap = quantize_lesson_credits(max(0.0, available_credits))
     return [d for d in COACH_LESSON_DURATIONS if d <= cap + 1e-9]
+
+
+def package_session_count(package_credits: float, duration_hours: float) -> int:
+    """[F003][S003] How many slots of ``duration_hours`` fit in package credit capacity.
+
+    Example: 3 堂 package + 1.5h slots → 2 sessions (not 3×1.5=4.5).
+    """
+    duration = quantize_lesson_credits(float(duration_hours))
+    if duration <= 0:
+        return 0
+    credits = quantize_lesson_credits(max(0.0, float(package_credits)))
+    return max(0, int(floor((credits + 1e-9) / duration)))
 
 
 def _attended_dates_for_course(db: Session, course_id: int) -> set[date]:
