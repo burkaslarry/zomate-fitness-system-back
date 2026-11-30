@@ -901,10 +901,10 @@ class CoachSessionRescheduleBody(BaseModel):
             raise ValueError("Session duration must be 0.5, 1, 1.5, or 2 hours.")
         if self.scheduled_start.minute not in {0, 15, 30, 45}:
             raise ValueError("Session start must use a 15-minute interval.")
-        if self.scheduled_start.hour < 9 or self.scheduled_end.hour > 19 or (
-            self.scheduled_end.hour == 19 and self.scheduled_end.minute > 0
-        ):
-            raise ValueError("Session must stay within 09:00–19:00.")
+        # [F003][S003] Match CoachBookSession — full-day slots (00:00–24:00), not legacy 09–19.
+        start_frac = self.scheduled_start.hour + self.scheduled_start.minute / 60.0
+        if start_frac + duration > 24:
+            raise ValueError("Time slot must end by midnight (24:00).")
         return self
 
 

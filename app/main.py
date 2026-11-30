@@ -453,11 +453,22 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """[F007][S001] Serialize validator failures without exception objects or submitted personal data."""
     details = [{key: error[key] for key in ("type", "loc", "msg") if key in error} for error in exc.errors()]
+    path = request.url.path or ""
+    if path.startswith("/api/coach/"):
+        coach_msg = "排程資料不正確，請檢查日期、時間（15 分鐘刻度）及課堂時長（0.5–2 小時）。"
+        for row in details:
+            raw = str(row.get("msg") or "")
+            if raw:
+                coach_msg = raw
+                break
+        message = coach_msg
+    else:
+        message = "資料格式有誤，請檢查必填欄位（姓名、電話、生日、同意聲明）後再試。"
     return JSONResponse(
         status_code=422,
         content={
             "error": "validation_error",
-            "message": "資料格式有誤，請檢查必填欄位（姓名、電話、生日、同意聲明）後再試。",
+            "message": message,
             "details": details,
         },
     )
