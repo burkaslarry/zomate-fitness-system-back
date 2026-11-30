@@ -167,6 +167,10 @@ Assigned coaches and authorized staff can make a first booking for today, includ
 Coach-approved initial slots may be today or tomorrow. Each next lesson must be explicitly booked using “排下一堂”; inferred weekly dates do not allow check-in. A successful attendance locks that course/day, disappears from the student picker and cannot be rescheduled/cancelled. Concurrent redemption is serialized by a student row lock. The existing one check-in per course per Hong Kong calendar day remains. Legacy first appointments and explicit reschedules are retained; no records are deleted.
 教練可安排即日／翌日上堂；往後每一堂須按「排下一堂」獨立確認，系統不再以推算每週日期開放簽到。未排堂拒絕簽到；完成後隱藏及鎖定該堂，不可改期／取消或重複扣堂。保留同一課程每日一次簽到限制，舊首堂及明確改期保留，沒有刪除記錄。
 
+### [F005][S003] 「排下一堂」WhatsApp 上堂時間 / next-lesson booking date (2026-11-30)
+`send_schedule_booking_whatsapp` accepts `lesson_start` so 「排下一堂」uses the `CourseSessionOverride` slot in the message (e.g. 12/9), not `enrollment.scheduled_start` (series/first lesson, e.g. 11/30). Calendar was already correct; only the WhatsApp copy was wrong.
+「排下一堂」WhatsApp 的「上堂時間」改為傳入剛排的堂次；不再誤用課程系列開始日。Calendar 本來已對，只修通知文案。
+
 ### [F008][S005] Calendar / 教練日曆
 Day/week use hourly appointment blocks with overlap lanes; month shows every booked appointment. “今天” and period navigation share the same API and display full details on click.
 日／週提供時間軸與並排撞時課堂，月曆列出每一堂；可切換今天、上一段／下一段及完整課堂詳情，已簽到會顯示鎖定。

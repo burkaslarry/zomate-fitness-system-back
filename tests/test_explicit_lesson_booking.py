@@ -45,3 +45,42 @@ def test_first_lesson_locks_then_next_requires_new_coach_booking(db_session, mon
     assert main._lesson_balance_sum(db_session, student.id) == 1
     assert main.public_student_today_lessons(student.id, db_session) == []
     assert db_session.query(Attendance).count() == 2
+
+
+def test_book_next_lesson_whatsapp_uses_override_slot_not_series_start(db_session, monkeypatch):
+    """[F005][S003] 「排下一堂」WhatsApp 上堂時間 must be the new slot, not enrollment.scheduled_start."""
+    student, coach, enr, user = _fixture(db_session, monkeypatch)
+    # First confirm locks series start on 2026-11-30 18:00 (the bug repro date).
+    enr.scheduled_start = datetime(2026, 11, 30, 18)
+    enr.scheduled_end = datetime(2026, 11, 30, 19)
+    enr.coach_time_confirmed = True
+    enr.total_lessons = 10
+    main.apply_lesson_ledger_delta(db_session, student, 7, "test_credit_extra")
+    db_session.commit()
+
+    captured: list[str] = []
+
+    def _capture_log(_db, _student, _phone, msg, **_kwargs):
+        captured.append(msg)
+
+    monkeypatch.setattr(main, "log_whatsapp", _capture_log)
+    monkeypatch.setattr(main, "now_hk", lambda: datetime(2026, 11, 30, 19, 0))
+
+    main.coach_book_session(
+        CoachBookSession(
+            enrollment_id=enr.id,
+            day=date(2026, 12, 9),
+            start_hour=18,
+            start_minute=0,
+            duration_hours=1,
+        ),
+        db_session,
+        user,
+    )
+
+    assert captured, "expected schedule booking WhatsApp"
+    joined = "\n".join(captured)
+    assert "上堂時間 : 2026-12-09 18:00" in joined
+    assert "2026-11-30 18:00" not in joined
+    # Series start must stay unchanged — calendar uses CourseSessionOverride for the new day.
+    assert enr.scheduled_start == datetime(2026, 11, 30, 18)

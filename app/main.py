@@ -11139,9 +11139,14 @@ def _book_next_lesson(db: Session, user: AppUser, enr: CourseEnrollment, payload
     db.add(row)
     record_activity(db, enr.student, "coach_book_next_lesson", enr.id)
     db.commit()
-    # [F005][S003] Booking notice — not payment templates.
+    # [F005][S003] Booking notice — pass the override slot, not enrollment series start.
     send_schedule_booking_whatsapp(
-        db, log_whatsapp, student=enr.student, enrollment=enr, notify_coach=True,
+        db,
+        log_whatsapp,
+        student=enr.student,
+        enrollment=enr,
+        notify_coach=True,
+        lesson_start=start,
     )
     db.commit()
     return enrollment_to_out(enr)

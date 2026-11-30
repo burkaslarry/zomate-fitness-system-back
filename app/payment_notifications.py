@@ -622,11 +622,14 @@ def send_schedule_booking_whatsapp(
     enrollment: CourseEnrollment,
     coach: Coach | None = None,
     notify_coach: bool = True,
+    lesson_start: datetime | None = None,
 ) -> dict[str, Any]:
     """[F005][S003]
     Feature: Balance Sync & Integrations
     Step: WhatsApp after coach books / confirms schedule (not payment templates)
     Logic: Match reminder_student.txt 教練booking wording.
+           Prefer ``lesson_start`` (the slot just booked) over enrollment.series start —
+           「排下一堂」stores the appointment on CourseSessionOverride only.
     """
     if coach is None and enrollment.coach_id:
         coach = db.get(Coach, enrollment.coach_id)
@@ -653,9 +656,13 @@ def send_schedule_booking_whatsapp(
         payment_status = "已付款"
     else:
         payment_status = "已付款" if payment_state.get("confirmed") or payment_state.get("fully_paid") else "未付款"
-    lesson_when = format_lesson_datetime(enrollment) if enrollment.coach_time_confirmed else "待教練安排"
-    if enrollment.scheduled_start and enrollment.coach_time_confirmed:
+    # [F005][S003] Explicit slot (排下一堂 / reschedule) wins over enrollment.scheduled_start.
+    if lesson_start is not None:
+        lesson_when = lesson_start.strftime("%Y-%m-%d %H:%M")
+    elif enrollment.coach_time_confirmed and enrollment.scheduled_start:
         lesson_when = enrollment.scheduled_start.strftime("%Y-%m-%d %H:%M")
+    else:
+        lesson_when = format_lesson_datetime(enrollment) if enrollment.coach_time_confirmed else "待教練安排"
     coach_name = (coach.full_name if coach else "") or "—"
     pin = str(enrollment.checkin_pin or "—")
     msg = (
