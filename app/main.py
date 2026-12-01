@@ -6973,6 +6973,9 @@ def _sync_legacy_shell_total_lessons(
     Step: Keep legacy PIN shell total_lessons = remaining after 以上堂數 changes
     Logic: Reused shells previously returned unchanged → UI 總 = shell + prior inflated (e.g. 10+2=12).
     """
+    # [F004][S002] Ordinary registered courses also link category ledgers but retain full capacity.
+    if not course_payment_state(shell).get("legacy_category"):
+        return shell
     remaining = _legacy_shell_remaining_lessons(db, category, student)
     if int(shell.total_lessons or 0) != remaining:
         shell.total_lessons = remaining
@@ -9565,7 +9568,8 @@ def coach_register_course(
 
 def _course_lesson_counts(db: Session, enr: CourseEnrollment) -> dict:
     """[F004][S002] Display paper imports plus duration-aware redemption without double debit."""
-    prior = _category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+    prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+             if course_payment_state(enr).get("legacy_category") else 0)
     redeemed = course_redeemed_credits(db, enr)
     return {"ok": True, "course_id": enr.id, "student_id": enr.student_id,
             "legacy_prior_lessons": prior, "redeemed_lessons": redeemed,
@@ -9634,7 +9638,8 @@ def admin_course_lesson_counts(course_id: int, payload: "CourseLessonCountsUpdat
     enr = db.query(CourseEnrollment).filter(CourseEnrollment.id == course_id).with_for_update().first()
     if not enr or _is_deleted(db, "course_enrollments", course_id) or _is_deleted(db, "students", enr.student_id):
         raise HTTPException(status_code=404, detail="Course not found.")
-    prior = _category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+    prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+             if course_payment_state(enr).get("legacy_category") else 0)
     result = _set_course_attended_lessons(db, enr, payload.attended_lessons - prior, user, payload.reason)
     db.commit()
     return result

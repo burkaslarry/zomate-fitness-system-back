@@ -26,6 +26,7 @@ def _seed(db, *, prior=0, duration=1.0):
         db.add(cat)
         db.flush()
         course.legacy_category_enrollment_id = cat.id
+        course.payment_state_json = json.dumps({"legacy_category": True})
         db.add(AuditLog(action="category_prior_lessons_import", student_id=student.id,
                         detail=json.dumps({"enrollment_id": cat.id, "delta": prior})))
     real = Attendance(student_id=student.id, course_id=course.id,
@@ -82,6 +83,22 @@ def test_internal_helper_keeps_redemption_contract_for_initial_confirmation(db_s
     assert result["remaining_lessons"] == result["lesson_balance"] == 26.5
     assert db_session.get(Attendance, real.id) is real
     assert db_session.query(Attendance).filter_by(remarks="admin_course_count_adjustment").count() == 2
+
+
+def test_ordinary_linked_course_keeps_capacity_and_excludes_category_prior(db_session):
+    """[F004][S002] A ledger link does not turn a new course into a remaining-only legacy shell."""
+    student, course, _, user = _seed(db_session, prior=15)
+    course.payment_state_json = "{}"
+    category = db_session.get(CategoryEnrollment, course.legacy_category_enrollment_id)
+    main._sync_legacy_shell_total_lessons(db_session, course, category, student)
+    assert course.total_lessons == 30
+    counts = main.admin_get_course_lesson_counts(course.id, db_session, user)
+    assert counts["attended_lessons"] == 1
+    assert counts["total_lessons"] == 30
+    course.payment_state_json = json.dumps({"legacy_category": True})
+    category.total_lessons = 40
+    main._sync_legacy_shell_total_lessons(db_session, course, category, student)
+    assert course.total_lessons == 25
 
 
 @pytest.mark.parametrize("deleted_entity", ["course_enrollments", "students"])
