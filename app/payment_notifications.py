@@ -623,6 +623,7 @@ def send_schedule_booking_whatsapp(
     coach: Coach | None = None,
     notify_coach: bool = True,
     lesson_start: datetime | None = None,
+    lesson_updated: bool = False,
 ) -> dict[str, Any]:
     """[F005][S003]
     Feature: Balance Sync & Integrations
@@ -663,6 +664,8 @@ def send_schedule_booking_whatsapp(
         lesson_when = enrollment.scheduled_start.strftime("%Y-%m-%d %H:%M")
     else:
         lesson_when = format_lesson_datetime(enrollment) if enrollment.coach_time_confirmed else "待教練安排"
+    if lesson_updated:
+        lesson_when = f"{lesson_when} (已更新)"
     coach_name = (coach.full_name if coach else "") or "—"
     pin = str(enrollment.checkin_pin or "—")
     msg = (

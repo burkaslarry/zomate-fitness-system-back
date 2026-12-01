@@ -10278,6 +10278,16 @@ def coach_reschedule_course(
     )
     enr.scheduled_start = payload.scheduled_start
     enr.scheduled_end = payload.scheduled_end
+    # [F003][S009] Reschedule notice reuses 開課 booking wording; (已更新) marks 上堂時間.
+    send_schedule_booking_whatsapp(
+        db,
+        log_whatsapp,
+        student=enr.student,
+        enrollment=enr,
+        coach=db.get(Coach, coach_id),
+        lesson_start=payload.scheduled_start,
+        lesson_updated=True,
+    )
     db.commit()
     full = (
         db.query(CourseEnrollment)
@@ -11567,31 +11577,15 @@ def coach_reschedule_one_session(
     row.created_by_username = user.username
     if override is None:
         db.add(row)
-    notice = (
-        "課堂開始前教練仍可再改期；一到上課時間即不可改。"
-        if (user.role or "").upper() == "COACH"
-        else "如需再次改期或取消，請最少於課堂開始前 24 小時通知。"
-    )
-    message = (
-        f"【Zomate Fitness】改期確認：{enr.title}\n"
-        f"原定：{current_start.strftime('%Y-%m-%d %H:%M')}\n"
-        f"新時間：{payload.scheduled_start.strftime('%Y-%m-%d %H:%M')}–{payload.scheduled_end.strftime('%H:%M')}\n"
-        f"課堂 PIN：{enr.checkin_pin}\n\n"
-        f"{notice}"
-    )
-    log_whatsapp(
+    # [F003][S009] Reschedule notice reuses 開課 booking wording; (已更新) marks 上堂時間.
+    send_schedule_booking_whatsapp(
         db,
-        enr.student,
-        enr.student.phone,
-        message,
-        template_key="booking_rescheduled",
-        template_context={
-            "student_name": enr.student.full_name,
-            "course_title": enr.title,
-            "old_datetime": current_start.strftime("%Y-%m-%d %H:%M"),
-            "new_datetime": payload.scheduled_start.strftime("%Y-%m-%d %H:%M"),
-            "pin": enr.checkin_pin,
-        },
+        log_whatsapp,
+        student=enr.student,
+        enrollment=enr,
+        coach=db.get(Coach, cid),
+        lesson_start=payload.scheduled_start,
+        lesson_updated=True,
     )
     record_activity(db, enr.student, "coach_reschedule_session", enr.id)
     db.add(
