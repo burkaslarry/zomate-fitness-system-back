@@ -49,6 +49,9 @@ def _course(db):
         ]),
     )
     db.add(enrollment)
+    # [F007][S005] Confirmation tests use actual owned receipt rows, never dangling proof IDs.
+    for index in range(3):
+        db.add(Receipt(student_id=student.id, member_hkid="T123", file_path=f"receipts/proof-{index}.png", amount=3000, source="RENEWAL"))
     db.commit()
     return student, coach, enrollment
 

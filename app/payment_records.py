@@ -7,7 +7,7 @@ Logic: Build admin CRM payment rows; resolve onboarding coach; missing-receipt d
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal
 
 from .timezone import utc_to_hk
@@ -40,6 +40,7 @@ def _index_course_links_by_renewal(db: Session, student_ids: list[int]) -> dict[
         .all()
     )
     by_renewal: dict[int, dict] = {}
+    ambiguous_renewals: set[int] = set()
     for enr in enrollments:
         state = course_payment_state(enr)
         rid = state.get("renewal_id")
@@ -48,6 +49,11 @@ def _index_course_links_by_renewal(db: Session, student_ids: list[int]) -> dict[
         try:
             renewal_id = int(rid)
         except (TypeError, ValueError):
+            continue
+        # [F004][S007] A renewal shared by courses must not choose an arbitrary count-edit target.
+        if renewal_id in by_renewal or renewal_id in ambiguous_renewals:
+            by_renewal.pop(renewal_id, None)
+            ambiguous_renewals.add(renewal_id)
             continue
         pending = state.get("pending_payments") or {}
         payments = state.get("payments") or {}
@@ -84,10 +90,13 @@ def _index_course_links_by_renewal(db: Session, student_ids: list[int]) -> dict[
                 pass
         by_renewal[renewal_id] = {
             "course_enrollment_id": enr.id,
+            "student_id": enr.student_id,
             "installment_no": installment_no,
             "has_pending": bool(pending),
             "confirmed": bool(payments),
             "branch_id": enr.branch_id,
+            "coach_id": enr.coach_id,
+            "coach_name": enr.coach.full_name if enr.coach else None,
         }
     return by_renewal
 
@@ -360,6 +369,10 @@ def build_payment_records(
     status: str | None = None,
     q: str | None = None,
     month: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    coach_id: int | None = None,
+    sort_order: Literal["asc", "desc"] = "desc",
     file_url_fn=None,
 ) -> list[dict]:
     """[F004][S002] Aggregate renewals, receipts, and category installment payments.
@@ -372,6 +385,7 @@ def build_payment_records(
     from .models import (
         Branch,
         CategoryEnrollment,
+        CourseEnrollment,
         DeletedRecord,
         InstallmentPlan,
         Package,
@@ -416,7 +430,7 @@ def build_payment_records(
     receipt_ids = {r.receipt_id for r in renewals if r.receipt_id}
     receipt_map: dict[int, Receipt] = {}
     if receipt_ids:
-        for rec in db.query(Receipt).filter(Receipt.id.in_(receipt_ids)).all():
+        for rec in db.query(Receipt).filter(Receipt.id.in_(receipt_ids), ~Receipt.id.in_(deleted_receipt_ids)).all():
             receipt_map[rec.id] = rec
 
     package_ids = {r.package_id for r in renewals if r.package_id}
@@ -430,7 +444,12 @@ def build_payment_records(
         if not st:
             continue
         rec = receipt_map.get(rr.receipt_id) if rr.receipt_id else None
+        # [F004][S002] Display proof only when it belongs to this payment's student.
+        if rec is not None and rec.student_id != st.id:
+            rec = None
         course_link = course_by_renewal.get(rr.id)
+        if course_link and course_link["student_id"] != st.id:
+            course_link = None
         # [F004][S002] Receipt upload ≠ Admin confirm — pending course funds stay 待確認.
         if course_link and course_link.get("has_pending"):
             rec_status: PaymentRecordStatus = "pending_confirmation"
@@ -460,18 +479,18 @@ def build_payment_records(
             "payment_method": rr.payment_method,
             "note": rr.remarks,
             "status": rec_status,
-            "coach_id": rr.coach_id,
-            "coach_name": rr.coach_name,
+            "coach_id": rr.coach_id or (course_link.get("coach_id") if course_link else None),
+            "coach_name": rr.coach_name or (course_link.get("coach_name") if course_link else None),
             "label": build_renewal_payment_label(
                 lessons=int(rr.lessons),
                 remarks=rr.remarks,
                 package_name=pkg.name if pkg else None,
             ),
             "category_name": category_name,
-            "receipt_id": rr.receipt_id,
+            "receipt_id": rec.id if rec else None,
             "receipt_url": file_url_fn(rec.file_path) if rec and file_url_fn else None,
             "receipt_file_path": rec.file_path if rec else None,
-            "download_url": f"/api/receipts/{rr.receipt_id}/download" if rr.receipt_id else None,
+            "download_url": f"/api/receipts/{rec.id}/download" if rec else None,
             "created_at": payment_created_at_iso(rr.created_at),
             **_branch_fields(resolved_branch),
         }
@@ -544,21 +563,34 @@ def build_payment_records(
             .all()
         ):
             proof_receipt_map[rec.id] = rec
+    # [F004][S007] Expose count editing and coach identity only for one live, owned course link.
+    deleted_course_ids = select(DeletedRecord.entity_id).where(DeletedRecord.entity_type == "course_enrollments")
+    category_courses: dict[tuple[int, int], list] = {}
+    for course in db.query(CourseEnrollment).filter(
+        CourseEnrollment.student_id.in_(student_ids), ~CourseEnrollment.id.in_(deleted_course_ids)
+    ).all():
+        if course.legacy_category_enrollment_id:
+            category_courses.setdefault((course.student_id, course.legacy_category_enrollment_id), []).append(course)
     for ce in cat_rows:
         st = students.get(ce.student_id)
         if not st:
             continue
+        linked_courses = category_courses.get((st.id, ce.id), [])
+        course = linked_courses[0] if len(linked_courses) == 1 else None
         for plan in ce.installment_plans or []:
             if plan.status != "active":
                 continue
             for pay in sorted(plan.payments or [], key=lambda p: p.installment_no):
+                # [F004][S002] Pending status and proof links share the confirmation ownership rules.
+                proof = proof_receipt_map.get(pay.proof_receipt_id) if pay.proof_receipt_id else None
+                if proof is not None and proof.student_id != st.id:
+                    proof = None
                 if pay.paid_at:
                     pay_status: PaymentRecordStatus = "paid"
-                elif pay.proof_receipt_id:
+                elif proof:
                     pay_status = "pending_confirmation"
                 else:
                     pay_status = "outstanding"
-                proof = proof_receipt_map.get(pay.proof_receipt_id) if pay.proof_receipt_id else None
                 rows.append(
                     {
                         "id": f"installment-{pay.id}",
@@ -570,8 +602,9 @@ def build_payment_records(
                         "amount": float(pay.amount) if pay.amount else None,
                         "payment_method": None,
                         "status": pay_status,
-                        "coach_id": None,
-                        "coach_name": None,
+                        "course_enrollment_id": course.id if course else None,
+                        "coach_id": course.coach_id if course else None,
+                        "coach_name": course.coach.full_name if course and course.coach else None,
                         "label": f"{ce.course_category.name} · 分期第{pay.installment_no}期",
                         "installment_no": pay.installment_no,
                         "installment_plan_id": plan.id,
@@ -591,7 +624,17 @@ def build_payment_records(
                     }
                 )
 
-    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    # [F004][S007] Filter inclusive Hong Kong dates and use a deterministic chronological order.
+    if start_date and end_date and start_date > end_date:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="start_date must not be after end_date.")
+    if coach_id is not None:
+        rows = [r for r in rows if r.get("coach_id") == coach_id]
+    if start_date:
+        rows = [r for r in rows if str(r.get("created_at") or "")[:10] >= start_date.isoformat()]
+    if end_date:
+        rows = [r for r in rows if str(r.get("created_at") or "")[:10] <= end_date.isoformat()]
+    rows.sort(key=lambda r: (r.get("created_at") or "", r["id"]), reverse=sort_order != "asc")
 
     if status:
         norm = status.strip().lower()

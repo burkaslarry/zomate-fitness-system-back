@@ -16,6 +16,16 @@ uvicorn app.main:app --reload
 
 `python run.py` is also available for local development.
 
+### [F004][S002][S007] Payment confirmation and package counts / 付款確認及套餐堂數
+
+Admin confirmation accepts optional `deduct_lessons` (integer, default `0`, first period only) on `PATCH /api/admin/courses/{id}/installment-paid` (`student_id`, `installment_no`) and `PATCH /api/admin/installment-plans/{id}/payments/{no}/confirm` (`amount` optional). Proof must be an existing, non-deleted receipt owned by the student and explicitly linked through the course, its renewal (first period only), or its category installment period. Confirmation and the optional historical attendance/ledger debit commit together; replay does not debit again.
+
+`PATCH /api/admin/courses/{id}/lesson-counts` is ADMIN-only; body: `attended_lessons` (absolute integer), optional `reason`. It preserves real check-ins, adjusts only tagged historical rows, audits the actor and before/after counts, and posts the matching ledger difference. Response: `ok`, `course_id`, `student_id`, `total_lessons`, `attended_lessons`, `remaining_lessons`, `lesson_balance`. Counts cannot exceed package capacity or consume credit reserved for booked sessions.
+
+`GET /api/admin/payment-records` and its `export.csv`, `export.zip`, `export.fung.csv` endpoints accept `start_date`, `end_date` (inclusive Hong Kong `YYYY-MM-DD`), `coach_id`, and `sort_order=asc|desc` (default newest first), alongside `status`, `q`, and `month`. The chronological field is the existing HKT `created_at` projection (installments use paid/upload/due date).
+
+管理員確認付款可選填首期 `deduct_lessons`（預設 0）；收據必須屬於該學生並明確關聯本課程／首期續會／該期種類付款，確認及扣堂同一交易保存，重試不重扣。管理員可用 `lesson-counts` 修正絕對已上堂數，系統保留真正簽到、記錄稽核及帳簿差額。付款清單及匯出支援香港日期起訖、教練及時間排序。
+
 ## Environment
 
 - `DATABASE_URL`: PostgreSQL connection string.
@@ -174,6 +184,10 @@ Coach-approved initial slots may be today or tomorrow. Each next lesson must be 
 ### [F008][S005] Calendar / 教練日曆
 Day/week use hourly appointment blocks with overlap lanes; month shows every booked appointment. “今天” and period navigation share the same API and display full details on click.
 日／週提供時間軸與並排撞時課堂，月曆列出每一堂；可切換今天、上一段／下一段及完整課堂詳情，已簽到會顯示鎖定。
+
+### [F004][S002] Payment confirmation and package counts / 付款確認及堂數
+Admin confirmation resolves uploaded proof from the explicitly linked checkout renewal or category installment. First-period confirmation accepts `deduct_lessons` (default 0) and records the debit atomically once. `GET/PATCH /api/admin/courses/{id}/lesson-counts` exposes authoritative displayed counts and audited ADMIN corrections, preserving real check-ins and imported prior lessons. Payment list and exports accept inclusive HKT `start_date`, `end_date`, `coach_id`, and `sort_order=asc|desc`.
+Admin 確認會讀取已關聯續會／分期收據，首期可選扣除首 N 堂（預設 0），同一確認只扣一次。堂數 API 包括舊 package 既有已上堂數；Admin 修正保留實際簽到及審核紀錄。付款列表與匯出支援香港日期範圍、教練及時間排序。
 
 ### [F004][S002] Payment edit / 付款詳情編輯
 Admin: payment record → details → edit → save. Pending amounts, payment method, Hong Kong date and notes can be corrected (installments: amount/date/due date). Confirmed amounts are locked to preserve payment/PIN gates; metadata remains editable. Changes are audited and do not auto-confirm funds or send notifications.

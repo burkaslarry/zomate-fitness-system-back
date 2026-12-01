@@ -145,6 +145,7 @@ from .schemas import (
     CourseCreate,
     CourseInstallmentReminderUpdate,
     CourseInstallmentMarkPaid,
+    CourseLessonCountsUpdate,
     CourseInstallmentNoUpload,
     CourseOut,
     CourseReschedule,
@@ -6069,11 +6070,16 @@ def admin_payment_records(
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
     month: str | None = Query(default=None, description="yyyy-MM optional filter"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    coach_id: int | None = Query(default=None, ge=1),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> dict:
     """[F004][S002] Global payment / receipt / installment history for admin CRM."""
-    rows = build_payment_records(db, status=status, q=q, month=month, file_url_fn=_file_url)
+    rows = build_payment_records(db, status=status, q=q, month=month, start_date=start_date,
+        end_date=end_date, coach_id=coach_id, sort_order=sort_order, file_url_fn=_file_url)
     return {"records": rows, "total": len(rows)}
 
 
@@ -6110,8 +6116,13 @@ def _payment_records_csv_text(
     status: str | None = None,
     q: str | None = None,
     month: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    coach_id: int | None = None,
+    sort_order: Literal["asc", "desc"] = "desc",
 ) -> tuple[str, list[dict]]:
-    rows = build_payment_records(db, status=status, q=q, month=month, file_url_fn=_file_url)
+    rows = build_payment_records(db, status=status, q=q, month=month, start_date=start_date,
+        end_date=end_date, coach_id=coach_id, sort_order=sort_order, file_url_fn=_file_url)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(_PAYMENT_CSV_HEADERS)
@@ -6125,11 +6136,16 @@ def export_payment_records_csv(
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
     month: str | None = Query(default=None, description="yyyy-MM; export one calendar month"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    coach_id: int | None = Query(default=None, ge=1),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> PlainTextResponse:
     """[F004][S002] Export payment records (full detail columns) as CSV."""
-    text, _ = _payment_records_csv_text(db, status=status, q=q, month=month)
+    text, _ = _payment_records_csv_text(db, status=status, q=q, month=month,
+        start_date=start_date, end_date=end_date, coach_id=coach_id, sort_order=sort_order)
     filename = f'payment-records-{month}.csv' if month else "payment-records.csv"
     return PlainTextResponse(
         text,
@@ -6143,11 +6159,16 @@ def export_payment_records_zip(
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
     month: str | None = Query(default=None, description="yyyy-MM; export one calendar month"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    coach_id: int | None = Query(default=None, ge=1),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> Response:
     """[F004][S002] Export payment CSV + related receipt photo/PDF folders as ZIP."""
-    csv_text, rows = _payment_records_csv_text(db, status=status, q=q, month=month)
+    csv_text, rows = _payment_records_csv_text(db, status=status, q=q, month=month,
+        start_date=start_date, end_date=end_date, coach_id=coach_id, sort_order=sort_order)
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("payment-records.csv", csv_text.encode("utf-8-sig"))
@@ -6186,11 +6207,16 @@ def export_payment_records_fung_csv(
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
     month: str | None = Query(default=None, description="yyyy-MM; export one calendar month"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    coach_id: int | None = Query(default=None, ge=1),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> PlainTextResponse:
     """[F004][S002] Fung 收錢template-compatible payment CSV for re-import."""
-    rows = build_payment_records(db, status=status, q=q, month=month, file_url_fn=_file_url)
+    rows = build_payment_records(db, status=status, q=q, month=month, start_date=start_date,
+        end_date=end_date, coach_id=coach_id, sort_order=sort_order, file_url_fn=_file_url)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(FUNG_PAYMENT_HEADERS)
@@ -7097,9 +7123,28 @@ def admin_confirm_category_installment(
             "installment_no": installment_no,
             "paid_at": pay.paid_at.isoformat(),
         }
+    # [F004][S002] A new course with segment PINs owns payment truth even when UI selects its category plan.
+    linked_course = (db.query(CourseEnrollment).filter(
+        CourseEnrollment.legacy_category_enrollment_id == enrollment.id,
+        CourseEnrollment.student_id == student.id,
+        ~CourseEnrollment.id.in_(_deleted_course_enrollment_ids()),
+    ).with_for_update().all())
+    linked_course = [course for course in linked_course if not course_payment_state(course).get("legacy_category")]
+    if len(linked_course) > 1:
+        raise HTTPException(status_code=409, detail="此分期計劃關聯多個 Course，請先核對課程關聯。")
+    if len(linked_course) == 1:
+        course = linked_course[0]
+        if payload is not None and payload.amount is not None:
+            pay.amount = payload.amount
+        result = admin_course_mark_installment_paid(course.id, CourseInstallmentMarkPaid(
+            student_id=student.id, installment_no=installment_no,
+            deduct_lessons=payload.deduct_lessons if payload else 0), db, user)
+        return {**result, "ok": True, "course_enrollment_id": course.id,
+                "installment_plan_id": plan_id, "installment_no": installment_no}
     # [F004][S002] Every installment needs its own uploaded payment record before Admin confirms,
     # unless the Admin ticked 「唔需要上傳文件」 for this period.
-    if pay.proof_receipt_id is None and not pay.no_document_required:
+    proof = db.get(Receipt, pay.proof_receipt_id) if pay.proof_receipt_id else None
+    if not pay.no_document_required and (proof is None or proof.student_id != student.id or _is_deleted(db, "receipts", proof.id)):
         raise HTTPException(status_code=400, detail="請先上載此期付款記錄，Admin 才可確認。")
     amount = payload.amount if payload is not None and payload.amount is not None else None
     if amount is None and pay.amount:
@@ -7114,6 +7159,14 @@ def admin_confirm_category_installment(
     # [F004][S002] Imported category packages often have no CourseEnrollment yet — create a PIN shell.
     course = _ensure_legacy_category_course_enrollment(db, enrollment, student)
     _unlock_pin_for_category_confirm(db, course, installment_no)
+    # [F004][S002] The category confirmation owns the same optional atomic first-period debit.
+    if payload is not None and payload.deduct_lessons and not course_payment_state(course).get("confirmation_lesson_debit_applied"):
+        if installment_no != 1:
+            raise HTTPException(status_code=400, detail="只可在首期確認時扣除首 N 堂。")
+        _set_course_attended_lessons(db, course, course_redeemed_credits(db, course) + payload.deduct_lessons, user, "payment_confirmation")
+        saved_state = course_payment_state(course)
+        saved_state["confirmation_lesson_debit_applied"] = payload.deduct_lessons
+        course.payment_state_json = json.dumps(saved_state, ensure_ascii=False)
     # [F005][S003] Mirror category tranche into course payment_state for WhatsApp totals.
     if amount is not None and float(amount) > 0:
         plan_rows = (
@@ -9510,6 +9563,83 @@ def coach_register_course(
     return out
 
 
+def _course_lesson_counts(db: Session, enr: CourseEnrollment) -> dict:
+    """[F004][S002] Display paper imports plus duration-aware redemption without double debit."""
+    prior = _category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+    redeemed = course_redeemed_credits(db, enr)
+    return {"ok": True, "course_id": enr.id, "student_id": enr.student_id,
+            "legacy_prior_lessons": prior, "redeemed_lessons": redeemed,
+            "total_lessons": prior + enr.total_lessons, "attended_lessons": prior + redeemed,
+            "remaining_lessons": enr.total_lessons - redeemed,
+            "lesson_balance": _lesson_balance_sum(db, enr.student_id)}
+
+
+def _set_course_attended_lessons(db: Session, enr: CourseEnrollment, attended: float, user: AppUser, reason: str | None = None) -> dict:
+    """[F004][S002] Set internal redeemed credits (excluding paper prior); preserve real check-ins."""
+    student = db.query(Student).filter(Student.id == enr.student_id).with_for_update().one()
+    marker = "admin_course_count_adjustment"
+    adjustments = db.query(Attendance).filter(Attendance.course_id == enr.id, Attendance.remarks == marker).all()
+    current = course_redeemed_credits(db, enr)
+    immutable = current - len(adjustments)
+    if attended < immutable or attended > enr.total_lessons:
+        raise HTTPException(status_code=400, detail="已上堂數不可少於實際簽到堂數，亦不可超過套餐總堂數。")
+    delta = attended - current
+    if delta > 0 and delta > _lesson_balance_sum(db, student.id) - student_scheduled_unredeemed_credits(db, student.id) + 1e-9:
+        raise HTTPException(status_code=400, detail="扣堂後餘額不足以支付已排課堂。")
+    if not float(delta).is_integer():
+        raise HTTPException(status_code=400, detail="此課程包含半堂記錄，請保留實際簽到堂數。")
+    if delta > 0:
+        # [F004][S002] Synthetic rows must never inherit a rescheduled slot's fractional duration.
+        from .enrollment_schedule import confirmed_lesson_slots
+
+        base = min(enr.scheduled_start.date(), now_hk().date()) - timedelta(days=1)
+        existing_days = {r[0] for r in db.query(Attendance.session_calendar_date).filter(Attendance.course_id == enr.id).all()}
+        for start, _end, original in confirmed_lesson_slots(db, enr):
+            existing_days.update((start.date(), original))
+        for _ in range(int(delta)):
+            while base in existing_days:
+                base -= timedelta(days=1)
+            db.add(Attendance(student_id=student.id, course_id=enr.id, coach_id=enr.coach_id,
+                branch_id=enr.branch_id, session_calendar_date=base,
+                attended_at=datetime.combine(base, time(12)), remarks=marker))
+            existing_days.add(base)
+            base -= timedelta(days=1)
+    elif delta < 0:
+        for entry in adjustments[:int(-delta)]:
+            db.delete(entry)
+    if delta:
+        apply_lesson_ledger_delta(db, student, -delta, marker,
+            enrollment_id=enr.legacy_category_enrollment_id, created_by_role=user.role.lower())
+        db.add(AuditLog(action="course_lesson_counts_edit", student_id=student.id, course_id=enr.id,
+            detail=json.dumps({"before": current, "after": attended, "delta": delta,
+                               "edited_by": user.username, "reason": reason}, ensure_ascii=False)))
+    db.flush()
+    return _course_lesson_counts(db, enr)
+
+
+@app.get("/api/admin/courses/{course_id}/lesson-counts")
+def admin_get_course_lesson_counts(course_id: int,
+    db: Session = Depends(get_db), user: AppUser = Depends(require_admin_or_clerk)) -> dict:
+    """[F004][S002] Authoritative displayed counts, including paper prior and fractional credits."""
+    enr = db.get(CourseEnrollment, course_id)
+    if not enr or _is_deleted(db, "course_enrollments", course_id) or _is_deleted(db, "students", enr.student_id):
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return _course_lesson_counts(db, enr)
+
+
+@app.patch("/api/admin/courses/{course_id}/lesson-counts")
+def admin_course_lesson_counts(course_id: int, payload: "CourseLessonCountsUpdate",
+    db: Session = Depends(get_db), user: AppUser = Depends(require_admin)) -> dict:
+    """[F004][S002] Convert displayed attended to internal redeemed credits before audited correction."""
+    enr = db.query(CourseEnrollment).filter(CourseEnrollment.id == course_id).with_for_update().first()
+    if not enr or _is_deleted(db, "course_enrollments", course_id) or _is_deleted(db, "students", enr.student_id):
+        raise HTTPException(status_code=404, detail="Course not found.")
+    prior = _category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+    result = _set_course_attended_lessons(db, enr, payload.attended_lessons - prior, user, payload.reason)
+    db.commit()
+    return result
+
+
 @app.patch("/api/admin/courses/{course_id}/installment-paid")
 def admin_course_mark_installment_paid(
     course_id: int,
@@ -9537,14 +9667,14 @@ def admin_course_mark_installment_paid(
         raise HTTPException(status_code=404, detail="Enrollment not found.")
     # [F004][S002] Old package course card confirms the linked category period (WhatsApp + PIN).
     legacy_cat_id = getattr(enr, "legacy_category_enrollment_id", None)
-    if legacy_cat_id and not getattr(enr, "segment_pins_json", None):
+    if legacy_cat_id and not getattr(enr, "segment_pins_json", None) and course_payment_state(enr).get("legacy_category"):
         plan = _active_installment_plan_for_category(db, int(legacy_cat_id))
         if plan is None:
             raise HTTPException(status_code=404, detail="舊 package 分期計劃不存在。")
         confirmed = admin_confirm_category_installment(
             plan_id=plan.id,
             installment_no=payload.installment_no,
-            payload=None,
+            payload=CategoryInstallmentConfirm(deduct_lessons=payload.deduct_lessons),
             db=db,
             user=user,
         )
@@ -9581,17 +9711,59 @@ def admin_course_mark_installment_paid(
     if len(rows) == 1:
         existing = existing or (state.get("payments") or {}).get("full")
     pending = (state.setdefault("pending_payments", {}).get(str(payload.installment_no))
-               or state["pending_payments"].get("full") or state["pending_payments"].get("unassigned", {}))
+               or state["pending_payments"].get("full")
+               or state["pending_payments"].get("unassigned", {}))
+    # [F004][S002] New reg-course packages also link a category plan; coach may upload there.
+    linked_pay = None
+    if legacy_cat_id:
+        sibling_ids = db.query(CourseEnrollment.id).filter(
+            CourseEnrollment.legacy_category_enrollment_id == legacy_cat_id,
+            ~CourseEnrollment.id.in_(_deleted_course_enrollment_ids())).all()
+        linked_pay = (db.query(InstallmentPayment).join(InstallmentPlan)
+            .filter(InstallmentPlan.enrollment_id == legacy_cat_id, InstallmentPlan.status == "active",
+                    InstallmentPayment.installment_no == payload.installment_no)
+            .with_for_update().first())
+        if len(sibling_ids) != 1:
+            linked_pay = None
+        if not pending.get("receipt_id") and linked_pay and linked_pay.proof_receipt_id and linked_pay.paid_at is None:
+            pending = {"receipt_id": linked_pay.proof_receipt_id, "amount": float(linked_pay.amount or 0)}
     if (existing or (state.get("fully_paid") and row.get("paid"))) and not pending:
         out = enrollment_to_out(enr)
         return out.model_dump() if hasattr(out, "model_dump") else out.dict()
     # [F004][S002] Admin 「唔需要上傳文件」 tick also authorizes confirmation without an uploaded proof.
-    no_document_required = payload.installment_no in _course_no_upload_nos(enr)
-    if not pending and not no_document_required:
+    no_document_required = payload.installment_no in _course_no_upload_nos(enr) or bool(linked_pay and linked_pay.no_document_required)
+    # [F004][S002] Checkout proof may live on the explicitly linked renewal rather than pending JSON.
+    receipt_id = pending.get("receipt_id")
+    if receipt_id is None and payload.installment_no == 1 and state.get("renewal_id"):
+        renewal = db.get(RenewalRecord, state["renewal_id"])
+        if renewal and renewal.student_id == enr.student_id and not _is_deleted(db, "renewal_records", renewal.id):
+            receipt_id = renewal.receipt_id
+            if receipt_id:
+                pending = {**pending, "receipt_id": receipt_id,
+                           "amount": pending.get("amount") if pending.get("amount") is not None else float(renewal.amount or 0)}
+    receipt = db.get(Receipt, receipt_id) if receipt_id else None
+    valid_proof = receipt is not None and receipt.student_id == enr.student_id and not _is_deleted(db, "receipts", receipt.id)
+    if not valid_proof and not no_document_required:
         raise HTTPException(status_code=400, detail="請先上載此期付款記錄，Admin 才可確認。")
+    # [F004][S002] One proof funds one payment key; replay and scoped full payments keep their key.
+    if valid_proof:
+        payment_key = "full" if pending.get("full_payment") or len(rows) == 1 else f"installment:{payload.installment_no}"
+        if any(key != payment_key and isinstance(payment, dict) and payment.get("receipt_id") == receipt.id
+               for key, payment in (state.get("payments") or {}).items()):
+            raise HTTPException(status_code=409, detail="此收據已確認於另一付款期數，請核對付款記錄。")
+        for other in db.query(CourseEnrollment).filter(CourseEnrollment.student_id == enr.student_id, CourseEnrollment.id != enr.id).all():
+            other_payments = course_payment_state(other).get("payments") or {}
+            if any(p.get("receipt_id") == receipt.id for p in other_payments.values() if isinstance(p, dict)):
+                raise HTTPException(status_code=409, detail="此收據已確認於另一 Course，請核對付款記錄。")
+    if not valid_proof:
+        pending = {**pending, "receipt_id": None}
     amount = (pending or {}).get("amount")
+    if amount is None and valid_proof:
+        amount = float(receipt.amount) if receipt.amount is not None else None
     if amount is None:
         amount = row.get("amount_hkd")
+    if amount is None and linked_pay is not None:
+        amount = float(linked_pay.amount or 0)
     if (amount is None or float(amount) <= 0) and not no_document_required:
         raise HTTPException(status_code=400, detail="請先上傳有金額的付款收據或設定本期金額。")
     if amount is None:
@@ -9601,6 +9773,9 @@ def admin_course_mark_installment_paid(
         state["pending_payments"].pop("unassigned", None)
     if pending.get("full_payment"):
         state["pending_payments"].pop("full", None)
+    # [F004][S002] An explicitly scoped full payment consumes all pending evidence it supersedes.
+    if pending.get("full_payment"):
+        state["pending_payments"] = {}
     for segment in rows:
         if int(segment.get("installment_no", 0)) > 1 and not segment.get("paid") and (segment is row or pending.get("full_payment")):
             segment["pin"] = ""  # [F003][S002] Do not expose a legacy pre-issued code as a newly approved PIN.
@@ -9611,6 +9786,24 @@ def admin_course_mark_installment_paid(
     record_course_payment(enr, amount=amount, installment_no=payload.installment_no,
                           full_payment=bool(pending.get("full_payment")) or len(rows) == 1, receipt_id=pending.get("receipt_id"))
     _issue_confirmed_course_pins(db, enr)
+    if linked_pay is not None:
+        paid_segments = json.loads(enr.segment_pins_json or "[]")
+        period_paid = any(int(s.get("installment_no", 0)) == payload.installment_no and s.get("paid") for s in paid_segments)
+        if period_paid:
+            linked_pay.status = "paid"
+            linked_pay.paid_at = datetime.utcnow()
+    # [F004][S002] Confirmation and optional debit commit together; paid replays return above.
+    if payload.deduct_lessons and "confirmation_lesson_debit_applied" not in state:
+        if payload.installment_no != 1:
+            raise HTTPException(status_code=400, detail="只可在首期確認時扣除首 N 堂。")
+        _set_course_attended_lessons(db, enr, course_redeemed_credits(db, enr) + payload.deduct_lessons, user, "payment_confirmation")
+        saved_state = course_payment_state(enr)
+        saved_state["confirmation_lesson_debit_applied"] = payload.deduct_lessons
+        enr.payment_state_json = json.dumps(saved_state, ensure_ascii=False)
+    if payload.installment_no == 1:
+        saved_state = course_payment_state(enr)
+        saved_state.setdefault("confirmation_lesson_debit_applied", 0)
+        enr.payment_state_json = json.dumps(saved_state, ensure_ascii=False)
     record_activity(db, enr.student, "admin_confirm_installment_payment", enr.id)
     db.commit()
     whatsapp = send_payment_whatsapp_notifications(

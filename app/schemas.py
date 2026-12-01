@@ -803,6 +803,16 @@ class CourseInstallmentMarkPaid(BaseModel):
     student_id: int = Field(ge=1)
     # [F002][S003] Category / old-package plans may have up to 12 periods.
     installment_no: int = Field(ge=1, le=12)
+    # [F004][S002] Optional one-time historical lesson debit on the first confirmation.
+    deduct_lessons: int = Field(default=0, ge=0, le=999, strict=True)
+
+
+class CourseLessonCountsUpdate(BaseModel):
+    """[F004][S002] Absolute attended credits; real check-ins are immutable."""
+
+    model_config = {"extra": "forbid"}
+    attended_lessons: float = Field(ge=0, le=999, multiple_of=0.5, strict=True)
+    reason: str | None = Field(default=None, max_length=255)
 
 
 class CourseInstallmentReminderUpdate(BaseModel):
@@ -831,6 +841,7 @@ class CategoryInstallmentConfirm(BaseModel):
     """[F004][S002] Admin confirms a coach-uploaded category installment proof."""
 
     amount: float | None = Field(default=None, ge=0)
+    deduct_lessons: int = Field(default=0, ge=0, le=999, strict=True)
 
 
 class CategoryInstallmentAmountUpdate(BaseModel):
