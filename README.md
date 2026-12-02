@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F003][S005]` Coach package facts expose course total, confirmed received amounts and package-linked payment dates. Unknown historical amounts/dates remain null. Session display totals include original paper lessons without changing redemption capacity; renewal totals stay independent.
+教練學生詳情顯示課程總額、已確認收款及 package 付款日期；歷史未有記錄的資料保留空值。課堂顯示總數包含原有紙本已上堂數，扣堂容量及續約總數維持獨立。
+
 `[F003][S005]` Student activity history includes real attendance with course and lesson date; manual corrections are labelled separately.
 學生活動紀錄包含實際簽到、課程及上課日期；Master 補登與真實簽到分開標示。
 

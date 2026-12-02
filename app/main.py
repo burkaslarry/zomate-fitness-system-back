@@ -39,6 +39,7 @@ import qrcode
 
 from .config import settings
 from .course_payment_state import course_payment_state, record_course_payment
+from .coach_package_facts import package_money_facts
 from .database import Base, db_session, engine, get_db
 from .excel_csv_compat import (
     FUNG_PAYMENT_HEADERS,
@@ -11164,6 +11165,8 @@ def coach_list_students(
         redeemed = course_redeemed_credits(db, enr)
         pay_status, inst_status, _, _ = _coach_payment_summary(db, enr, st)
         next_no, next_reminder = _next_unpaid_installment_meta(enr)
+        # [F003][S005] Resolve money once per package, keeping roster and detail values consistent.
+        money_facts = package_money_facts(db, enr)
         package = CoachStudentPackageOut(
             enrollment_id=enr.id,
             course_title=enr.title or "Course",
@@ -11179,6 +11182,8 @@ def coach_list_students(
             next_installment_no=next_no,
             next_reminder_lesson=next_reminder,
             legacy_prior_lessons=legacy_prior_by_course.get(enr.id, 0),
+            amount_total=money_facts["amount_total"],
+            amount_paid=money_facts["amount_paid"],
         )
         if st.id not in by_student:
             bal, avail, durations = _student_lesson_credit_meta(db, st.id)
@@ -11368,6 +11373,7 @@ def coach_student_records(
                     if e.legacy_category_enrollment_id
                     else None
                 ),
+                **package_money_facts(db, e),
             )
             for e in enrollments
         ],

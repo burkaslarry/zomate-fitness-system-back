@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .enrollment_schedule import get_lesson_dates_for_enrollment, confirmed_lesson_slots
 from .lesson_credits import course_redeemed_credits
+from .coach_package_facts import package_display_total
 from .models import Attendance, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
 from .timezone import hk_calendar_date, now_hk, utc_to_hk
 
@@ -183,7 +184,8 @@ def build_coach_session_rows(
                     ),
                     "course_title": enr.title,
                     "lesson_no": lesson_no,
-                    "total_lessons": total_lessons,
+                    "total_lessons": package_display_total(db, enr),
+                    "branch_code": branch.code if branch else None,
                     "remaining_lessons": remaining_lessons,
                     "original_session_date": original_date.isoformat(),
                     "session_override": override_label,

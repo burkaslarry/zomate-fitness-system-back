@@ -2,6 +2,7 @@
 
 import json
 import math
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
@@ -35,7 +36,8 @@ def record_course_payment(enrollment, *, amount, total_amount=None, installment_
     confirmed = bool(received and amount is not None and float(amount) > 0)
     if confirmed:
         key = f"installment:{installment_no}" if segments and not full_payment and installment_no else "full"
-        payments[key] = {"amount": round(float(amount), 2), "receipt_id": receipt_id}
+        payments[key] = {"amount": round(float(amount), 2), "receipt_id": receipt_id,
+                         "paid_at": payments.get(key, {}).get("paid_at") or datetime.now(timezone.utc).isoformat()}
     paid = round(sum(float(p["amount"]) for p in payments.values()), 2)
     total = round(float(total_amount), 2) if total_amount is not None else None
     if full_payment and total is not None and paid + 0.005 < total:

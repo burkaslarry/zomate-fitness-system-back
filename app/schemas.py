@@ -612,6 +612,8 @@ class CoachStudentPackageOut(BaseModel):
     next_reminder_lesson: int | None = None
     # [F003][S007] Paper lessons imported into this schedulable legacy package.
     legacy_prior_lessons: int = 0
+    amount_total: float | None = None
+    amount_paid: float | None = None
 
 
 class CoachStudentBriefOut(BaseModel):
@@ -654,6 +656,9 @@ class CoachStudentEnrollmentOut(BaseModel):
     legacy_prior_lessons: int = 0
     # [F003][S007] When set, coach 揀 Package must not also list the matching paper ledger.
     legacy_category_enrollment_id: int | None = None
+    amount_total: float | None = None
+    amount_paid: float | None = None
+    payment_records: list[dict] = []
 
 
 class CoachStudentCheckinOut(BaseModel):
@@ -931,6 +936,7 @@ class CoachSessionRescheduleBody(BaseModel):
 
 
 class CoachSessionOut(BaseModel):
+    branch_code: str | None = None
     """[F008][S002] One coach session row (student + date + category)."""
 
     enrollment_id: int
