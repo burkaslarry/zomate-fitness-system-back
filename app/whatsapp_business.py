@@ -20,6 +20,14 @@ from .logutil import log_event
 GRAPH_API_VERSION = "v21.0"
 WHATSAPP_SIGNATURE_HEADER = "x-hub-signature-256"
 
+# [F005][S003] Meta-approved booking notice; no payment claims or fabricated parameters.
+BOOKING_CONFIRMATION_NAME = "zomate_booking_confirmation"
+BOOKING_CONFIRMATION_BODY = (
+    "你嘅 Zomate Fitness 課堂預約已確認。\n\n"
+    "請登入預約系統查看課堂日期、時間及教練。如需查詢或改期，請 WhatsApp 6052 9291。\n\n"
+    "此號碼用作系統通知。"
+)
+
 
 def verify_whatsapp_webhook_signature(
     body: bytes,
@@ -94,6 +102,8 @@ class WhatsAppBusinessClient:
                     keys = sorted(str(k) for k in parsed.keys())
             except json.JSONDecodeError:
                 keys = []
+        # [F005][S003] Include the approved built-in student booking route.
+        keys = sorted(set(keys) | {"schedule_booking_student"})
         return {
             "enabled": self.enabled,
             "configured": self.configured,
@@ -227,21 +237,26 @@ def get_whatsapp_client() -> WhatsAppBusinessClient:
 def resolve_meta_template(internal_key: str) -> dict[str, Any] | None:
     """[F005][S003] Map internal template key → Meta template config via WHATSAPP_TEMPLATE_MAP JSON."""
     raw = settings.whatsapp_template_map.strip()
+    # [F005][S003] Student bookings must work when deployments omit this map entry.
+    fallback = (
+        {"name": BOOKING_CONFIRMATION_NAME, "language": "zh_HK", "body_params": []}
+        if internal_key == "schedule_booking_student" else None
+    )
     if not raw:
-        return None
+        return fallback
     try:
         mapping = json.loads(raw)
     except json.JSONDecodeError:
         log_event("[F005][S003] whatsapp_template_map_invalid_json")
-        return None
+        return fallback
     if not isinstance(mapping, dict):
-        return None
+        return fallback
     entry = mapping.get(internal_key)
     if not isinstance(entry, dict):
-        return None
+        return fallback
     name = entry.get("name") or entry.get("meta_name")
     if not name:
-        return None
+        return fallback
     body_params = entry.get("body_params") or entry.get("params") or []
     if not isinstance(body_params, list):
         body_params = []

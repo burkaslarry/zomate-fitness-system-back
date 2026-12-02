@@ -225,6 +225,12 @@ Coach-approved initial slots may be today or tomorrow. Each next lesson must be 
 `send_schedule_booking_whatsapp` accepts `lesson_start` so 「排下一堂」uses the `CourseSessionOverride` slot in the message (e.g. 12/9), not `enrollment.scheduled_start` (series/first lesson, e.g. 11/30). Calendar was already correct; only the WhatsApp copy was wrong.
 「排下一堂」WhatsApp 的「上堂時間」改為傳入剛排的堂次；不再誤用課程系列開始日。Calendar 本來已對，只修通知文案。
 
+### [F005][S003] Student booking delivery / 學生排課通知 (2026-12-02)
+
+Production omitted `schedule_booking_student` from `WHATSAPP_TEMPLATE_MAP`; those notices were logged only, while coach/check-in routes remained mapped. `app/whatsapp_business.py` now defaults this key to the existing Meta-approved `zomate_booking_confirmation` (`zh_HK`, zero variables). Explicit mappings take precedence. This approved body asks students to log in for lesson details; it does **not** include a PIN, counts or lesson time. `app/main.py` logs the actual generic body when this route is used. Regression tests use a stub sender; no student messages are sent by tests. Historical dry-runs are not automatically retried.
+
+正式設定漏咗學生排課 key，導致只記錄而未提交 Meta。現預設使用已批准「預約確認」範本，請學生登入查看日期、時間及教練；此範本不含 PIN／堂數。日誌記錄實際範本文字；保留自訂對應優先，舊失敗訊息不會自動重發。
+
 ### [F008][S005] Calendar / 教練日曆
 Day/week use hourly appointment blocks with overlap lanes; month shows every booked appointment. “今天” and period navigation share the same API and display full details on click.
 日／週提供時間軸與並排撞時課堂，月曆列出每一堂；可切換今天、上一段／下一段及完整課堂詳情，已簽到會顯示鎖定。

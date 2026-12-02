@@ -1362,6 +1362,11 @@ def log_whatsapp(
         template_key=template_key,
         template_context=template_context,
     )
+    # [F005][S003] Log the actual approved booking body, not an unsent PIN-rich preview.
+    from .whatsapp_business import BOOKING_CONFIRMATION_BODY, BOOKING_CONFIRMATION_NAME
+
+    if getattr(result, "template_name", None) == BOOKING_CONFIRMATION_NAME:
+        message = BOOKING_CONFIRMATION_BODY
     if not normalize_whatsapp_phone(recip):
         log_message = f"[send_failed:phone_missing_country_code_in_db] {message}"
     elif result.dry_run:
