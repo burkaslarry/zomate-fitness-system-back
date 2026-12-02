@@ -13,6 +13,7 @@ from app.models import (
     Branch,
     CategoryEnrollment,
     Coach,
+    CoachSkill,
     CourseCategory,
     CourseEnrollment,
     Student,
@@ -46,6 +47,8 @@ def _seed(db):
     )
     db.add_all([ledger, anchor])
     db.flush()
+    # [F003][S007] Model the existing import's remaining credit; scheduling must not add it again.
+    main.apply_lesson_ledger_delta(db, student, 15, "category_import_fixture")
     db.add(
         AuditLog(
             action="category_prior_lessons_import",
@@ -88,7 +91,7 @@ def test_coach_schedules_remaining_paper_lessons_once(db_session, monkeypatch):
     assert created.series_end_date is not None
     assert db_session.query(Attendance).filter(Attendance.course_id == out.id).count() == 0
     # No new credit and no extra debit: the category import already owns the ledger entries.
-    assert main._lesson_balance_sum(db_session, student.id) == 0
+    assert main._lesson_balance_sum(db_session, student.id) == 15
 
     rec = main.coach_student_records(
         student_id=student.id, coach_id=coach.id, db=db_session, user=_coach_user(coach)
@@ -134,7 +137,7 @@ def test_cancel_legacy_package_does_not_reverse_paper_ledger(db_session, monkeyp
     )
 
     assert result["lessons_reversed"] == 0
-    assert main._lesson_balance_sum(db_session, student.id) == 0
+    assert main._lesson_balance_sum(db_session, student.id) == 15
     rec = main.coach_student_records(
         student_id=student.id, coach_id=coach.id, db=db_session, user=_coach_user(coach)
     )
@@ -188,12 +191,16 @@ def test_legacy_shell_total_resyncs_after_prior_update(db_session):
     student = Student(full_name="Yeung Case", phone="91112222", branch=branch)
     category = CourseCategory(name="續會學生一對一", created_by_role="admin")
     db_session.add_all([branch, coach, student, category])
+    db_session.flush()
+    # [F003][S007] Import uses an explicitly qualified coach under the current API contract.
+    db_session.add(CoachSkill(coach_id=coach.id, course_category_id=category.id))
     db_session.commit()
     admin = AppUser(username="ops", role="ADMIN", password_salt="", password_hash="")
 
     first = main.admin_upsert_category_enrollment(
         student.id,
         main.StudentCategoryEnrollmentCreate(
+            coach_id=coach.id,
             course_category_id=category.id,
             total_lessons=10,
             total_installments=1,
@@ -209,6 +216,7 @@ def test_legacy_shell_total_resyncs_after_prior_update(db_session):
     main.admin_upsert_category_enrollment(
         student.id,
         main.StudentCategoryEnrollmentCreate(
+            coach_id=coach.id,
             course_category_id=category.id,
             total_lessons=10,
             total_installments=1,
@@ -238,12 +246,16 @@ def test_coach_booking_attaches_to_upsert_pin_shell(db_session, monkeypatch):
     student = Student(full_name="Upsert Shell Student", phone="91119999", branch=branch)
     category = CourseCategory(name="Pilates Pack", created_by_role="admin")
     db_session.add_all([branch, coach, student, category])
+    db_session.flush()
+    # [F003][S007] Import uses an explicitly qualified coach under the current API contract.
+    db_session.add(CoachSkill(coach_id=coach.id, course_category_id=category.id))
     db_session.commit()
     monkeypatch.setattr(main, "send_schedule_booking_whatsapp", lambda *a, **k: {"student": None, "coach": None})
 
     saved = main.admin_upsert_category_enrollment(
         student.id,
         main.StudentCategoryEnrollmentCreate(
+            coach_id=coach.id,
             course_category_id=category.id,
             total_lessons=20,
             total_installments=2,

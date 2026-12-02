@@ -10,6 +10,7 @@ from app.models import (
     Branch,
     CategoryEnrollment,
     Coach,
+    CoachSkill,
     CourseCategory,
     CourseEnrollment,
     InstallmentPayment,
@@ -25,6 +26,9 @@ def _seed(db):
     student = Student(full_name="Free Period Probe", phone="91110009", branch=branch)
     category = CourseCategory(name="Probe Category")
     db.add_all([branch, coach, student, category])
+    db.flush()
+    # [F002][S003] The selected coach must be qualified for the purchased category.
+    db.add(CoachSkill(coach_id=coach.id, course_category_id=category.id))
     db.commit()
     return student, category
 
@@ -35,6 +39,7 @@ def _admin():
 
 def _create(db, student, category, installments, lessons=20):
     payload = StudentCategoryEnrollmentCreate(
+        coach_id=db.query(Coach).one().id,
         course_category_id=category.id,
         total_lessons=lessons,
         total_installments=installments,
@@ -95,6 +100,7 @@ def test_installments_cannot_exceed_total_lessons():
     with pytest.raises(ValidationError):
         StudentCategoryEnrollmentCreate(
             course_category_id=1,
+            coach_id=1,
             total_lessons=10,
             total_installments=11,
         )
@@ -114,6 +120,7 @@ def test_upsert_returns_five_digit_pin_without_marking_paid(db_session, monkeypa
         student.id,
         StudentCategoryEnrollmentCreate(
             course_category_id=category.id,
+            coach_id=db_session.query(Coach).one().id,
             total_lessons=20,
             total_installments=3,
             lessons_already_taken=5,
@@ -142,6 +149,7 @@ def test_upsert_returns_five_digit_pin_without_marking_paid(db_session, monkeypa
         student.id,
         StudentCategoryEnrollmentCreate(
             course_category_id=category.id,
+            coach_id=db_session.query(Coach).one().id,
             total_lessons=20,
             total_installments=3,
             lessons_already_taken=5,
@@ -160,12 +168,15 @@ def test_imported_category_progress_is_scoped_and_not_a_course(db_session):
     coach = db_session.query(Coach).first()
     db_session.add(other_category)
     db_session.flush()
+    # [F002][S003] Qualify the same coach for the second independent package.
+    db_session.add(CoachSkill(coach_id=coach.id, course_category_id=other_category.id))
     admin = _admin()
 
     def save(category_id, total, prior):
         return main.admin_upsert_category_enrollment(
             student.id,
             StudentCategoryEnrollmentCreate(
+                coach_id=coach.id,
                 course_category_id=category_id, total_lessons=total,
                 total_installments=3, lessons_already_taken=prior,
             ),

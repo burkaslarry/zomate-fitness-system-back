@@ -26,7 +26,8 @@ def _seed(db, count: int = 12):
         db.add(student)
         db.flush()
         db.add(LessonLedgerEntry(student_id=student.id, delta_lessons=10, reason="course_open_package"))
-        db.add(CheckinLog(student_id=student.id, created_at=datetime(2026, 11, 1)))
+        # [F001][S003] The active-student fixture must stay recent as the calendar advances.
+        db.add(CheckinLog(student_id=student.id, created_at=datetime.utcnow()))
         db.add(
             CourseEnrollment(
                 title="Pilates",
