@@ -3,6 +3,8 @@
 ### [F008][S005] Calendar package credits / 日曆剩餘堂數
 `GET /api/coach/sessions` returns `remaining_lessons` per package using duration-aware redemption.
 日曆按 package 計算餘下堂數，保留半堂數值，不混合新舊 package 餘額。
+Attendance ledger: unchecked lessons remain `upcoming` through their scheduled HKT end;
+only after that time are they `absent`. 出勤預設未簽到，過了實際下課時間仍未簽到才顯示缺席。
 
 FastAPI + SQLAlchemy 2.x backend for the Zomate Fitness management system. All persistent data goes through PostgreSQL via `DATABASE_URL`.
 

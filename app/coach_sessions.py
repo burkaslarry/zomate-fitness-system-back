@@ -272,11 +272,18 @@ def _derive_ledger_status(
     attended_at: datetime | None,
     session_date: date,
     start_time: str,
-    today: date,
+    end_time: str,
+    now: datetime,
 ) -> str:
-    """[F008][S005] normal | late | absent | upcoming"""
+    """[F008][S005] Only mark an unchecked lesson absent after its actual HKT end."""
     if not attended:
-        return "upcoming" if session_date > today else "absent"
+        sh, sm = _parse_hhmm(start_time)
+        eh, em = _parse_hhmm(end_time)
+        scheduled_start = datetime.combine(session_date, time(sh, sm))
+        scheduled_end = datetime.combine(session_date, time(eh, em))
+        if scheduled_end <= scheduled_start:
+            scheduled_end += timedelta(days=1)
+        return "absent" if now.replace(tzinfo=None) > scheduled_end else "upcoming"
     if attended_at is None:
         return "normal"
     sh, sm = _parse_hhmm(start_time)
@@ -297,7 +304,7 @@ def build_coach_attendance_ledger_rows(
     coach_username: str | None,
 ) -> list[dict]:
     """[F008][S005] Flat ledger rows: branch, coach, times, status, remarks."""
-    today = now_hk().date()
+    now = now_hk()
     ledger: list[dict] = []
     for row in session_rows:
         session_date = date.fromisoformat(str(row["session_date"]))
@@ -313,7 +320,8 @@ def build_coach_attendance_ledger_rows(
             attended_at=att.attended_at if att else None,
             session_date=session_date,
             start_time=str(row.get("start_time") or "00:00"),
-            today=today,
+            end_time=str(row.get("end_time") or "00:00"),
+            now=now,
         )
         check_in = _format_hkt_time(att.attended_at if att else None) or "--:--"
         check_out = _format_hkt_time(att.checked_out_at if att else None) or "--:--"
