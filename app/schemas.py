@@ -950,6 +950,8 @@ class CoachSessionOut(BaseModel):
     course_title: str
     lesson_no: int | None = None
     total_lessons: int | None = None
+    # [F008][S005] Live package balance; fractional lesson credits remain intact.
+    remaining_lessons: float | None = None
     original_session_date: str | None = None
     session_override: Literal["rescheduled"] | None = None
 

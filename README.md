@@ -1,5 +1,9 @@
 # Zomate Fitness Backend
 
+### [F008][S005] Calendar package credits / 日曆剩餘堂數
+`GET /api/coach/sessions` returns `remaining_lessons` per package using duration-aware redemption.
+日曆按 package 計算餘下堂數，保留半堂數值，不混合新舊 package 餘額。
+
 FastAPI + SQLAlchemy 2.x backend for the Zomate Fitness management system. All persistent data goes through PostgreSQL via `DATABASE_URL`.
 
 ## Local Setup

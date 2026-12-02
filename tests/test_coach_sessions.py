@@ -69,6 +69,21 @@ def test_build_coach_session_rows_single_day(db_session):
     assert rows[0]["total_lessons"] == 1
     assert rows[0]["start_time"] == "10:00"
     assert rows[0]["end_time"] == "11:00"
+    assert rows[0]["remaining_lessons"] == 1
+
+
+def test_calendar_balance_uses_only_selected_package_and_fractional_credits(db_session):
+    """[F008][S005] Paper imports do not inflate the current package balance."""
+    from test_course_lesson_count_corrections import _seed
+
+    _, course, _, _ = _seed(db_session, prior=8, duration=1.5)
+    cat = db_session.query(CourseCategory).filter_by(name="Paper package").one()
+    course.course_category_id = cat.id
+    course.title = cat.name
+    db_session.flush()
+    rows = build_coach_session_rows(db_session, [course], coach_id=course.coach_id)
+    assert rows
+    assert all(row["remaining_lessons"] == 28.5 for row in rows)
 
 
 def test_build_coach_session_rows_skips_unresolved_category(db_session):

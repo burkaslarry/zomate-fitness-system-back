@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, time
 from sqlalchemy.orm import Session, joinedload
 
 from .enrollment_schedule import get_lesson_dates_for_enrollment, confirmed_lesson_slots
+from .lesson_credits import course_redeemed_credits
 from .models import Attendance, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
 from .timezone import hk_calendar_date, now_hk, utc_to_hk
 
@@ -140,6 +141,8 @@ def build_coach_session_rows(
             total_lessons = max(1, len(lesson_dates))
 
         booked_slots = confirmed_lesson_slots(db, enr)
+        # [F008][S005] Current package credits, not the student's balance across all packages.
+        remaining_lessons = enr.total_lessons - course_redeemed_credits(db, enr)
         for start_dt, end_dt, original_date in booked_slots:
             override = overrides.get((enr.id, original_date))
             session_date = start_dt.date()
@@ -181,6 +184,7 @@ def build_coach_session_rows(
                     "course_title": enr.title,
                     "lesson_no": lesson_no,
                     "total_lessons": total_lessons,
+                    "remaining_lessons": remaining_lessons,
                     "original_session_date": original_date.isoformat(),
                     "session_override": override_label,
                 }
