@@ -1,6 +1,7 @@
 """[F004][S002] Imported prior credits belong to the old shell, never its renewal."""
 from app import main
 from app.models import CourseEnrollment
+from types import SimpleNamespace
 from test_course_lesson_count_corrections import _seed
 
 
@@ -19,3 +20,17 @@ def test_imported_prior_is_not_copied_to_renewal(db_session):
     assert cards[old.id]["legacy_prior_lessons"] == 8
     assert cards[fresh.id]["total_lessons"] == 10
     assert cards[fresh.id]["legacy_prior_lessons"] == 0
+
+    # [F003][S005] Coach Package 進度 must show the renewal as 10, never 10 + 8.
+    roster = main.coach_list_students(
+        coach_id=old.coach_id, db=db_session,
+        user=SimpleNamespace(role="ADMIN", username="qa"),
+    )
+    packages = {p.enrollment_id: p for row in roster for p in row.packages}
+    assert packages[old.id].total_lessons + packages[old.id].legacy_prior_lessons == 10
+    assert packages[old.id].legacy_prior_lessons == 8
+    renewal = packages[fresh.id]
+    assert renewal.total_lessons == 10
+    assert renewal.legacy_prior_lessons == 0
+    assert renewal.used_lessons == 0
+    assert renewal.remaining_lessons == 10

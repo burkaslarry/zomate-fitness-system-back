@@ -11144,7 +11144,12 @@ def coach_list_students(
         student_row = db.get(Student, sid)
         for legacy_enr in legacy_rows:
             cat_id = int(legacy_enr.legacy_category_enrollment_id or 0)
-            legacy_prior_by_course[legacy_enr.id] = prior_map.get(cat_id, 0)
+            # [F003][S005] Only the imported shell owns paper usage; linked renewals start fresh.
+            legacy_prior_by_course[legacy_enr.id] = (
+                prior_map.get(cat_id, 0)
+                if course_payment_state(legacy_enr).get("legacy_category")
+                else 0
+            )
             # [F004][S002] Heal shell totals on roster load so Package 進度 總 matches 帳面.
             if student_row is not None and not _is_deleted(db, "course_enrollments", legacy_enr.id):
                 cat_row = db.get(CategoryEnrollment, cat_id)

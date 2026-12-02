@@ -3,6 +3,9 @@
 `[F003][S005]` Student activity history includes real attendance with course and lesson date; manual corrections are labelled separately.
 學生活動紀錄包含實際簽到、課程及上課日期；Master 補登與真實簽到分開標示。
 
+`[F003][S005]` Coach roster package totals and usage include imported prior lessons only for the original legacy shell; a linked 10-lesson renewal stays 10 lessons.
+教練「Package 進度」按各 package 計算；舊帳已上堂數只計入原有舊 package，續會 10 堂維持總 10 堂，不加上舊帳 8 堂變成 18。
+
 ### [F003][S002] Package-bound check-in / 按課程簽到
 Check-in accepts `course_id` and verifies that the PIN belongs to the selected package.
 Completed packages are excluded from today's picker. Imported prior attendance belongs only to legacy shells, never renewals.
