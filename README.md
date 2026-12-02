@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F003][S005]` Student activity history includes real attendance with course and lesson date; manual corrections are labelled separately.
+學生活動紀錄包含實際簽到、課程及上課日期；Master 補登與真實簽到分開標示。
+
 ### [F003][S002] Package-bound check-in / 按課程簽到
 Check-in accepts `course_id` and verifies that the PIN belongs to the selected package.
 Completed packages are excluded from today's picker. Imported prior attendance belongs only to legacy shells, never renewals.

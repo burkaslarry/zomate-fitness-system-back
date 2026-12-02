@@ -4708,6 +4708,18 @@ def _member_full_payload(
     trial_coaches = {c.id: c.full_name for c in db.query(Coach).filter(Coach.id.in_(trial_coach_ids)).all()} if trial_coach_ids else {}
     trial_branches = {b.id: b.name for b in db.query(Branch).filter(Branch.id.in_(trial_branch_ids)).all()} if trial_branch_ids else {}
     logs = _activity_logs_for_student(db, student, limit=100)
+    # [F003][S005] Project actual attendance into activity history; imports are not check-ins.
+    activity = [{"id": a.id, "type": a.type, "ref_id": a.ref_id,
+                 "created_at": a.created_at.isoformat()} for a in logs]
+    checkins = (db.query(Attendance, CourseEnrollment.title)
+        .outerjoin(CourseEnrollment, CourseEnrollment.id == Attendance.course_id)
+        .filter(Attendance.student_id == student.id)
+        .order_by(Attendance.attended_at.desc()).limit(100).all())
+    for attendance, title in checkins:
+        activity.append({"id": -attendance.id, "type": "manual_attendance" if attendance.remarks == "admin_course_count_adjustment" else "checkin",
+            "ref_id": attendance.course_id, "created_at": attendance.attended_at.isoformat(),
+            "course_title": title, "session_date": attendance.session_calendar_date.isoformat() if attendance.session_calendar_date else None})
+    activity.sort(key=lambda item: item["created_at"], reverse=True)
     category_prior = _category_prior_lessons_by_enrollment(db, student.id)
     return {
         "profile": student_to_member_dict(db, student),
@@ -4765,15 +4777,7 @@ def _member_full_payload(
             }
             for t in trials
         ],
-        "activity_log": [
-            {
-                "id": a.id,
-                "type": a.type,
-                "ref_id": a.ref_id,
-                "created_at": a.created_at.isoformat(),
-            }
-            for a in logs
-        ],
+        "activity_log": activity[:100],
         "course_checkin_pins": _course_checkin_pins_for_student(db, student, include_deleted=include_deleted),
         "payment_records": build_payment_records(db, student_id=student.id, file_url_fn=_file_url),
         "category_enrollments": member_category_enrollments(
