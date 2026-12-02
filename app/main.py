@@ -2756,7 +2756,7 @@ def _course_checkin_pins_for_student(
                 "lessons_attended": used_by_course.get(enr.id, 0),
                 "legacy_prior_lessons": (
                     legacy_prior.get(int(enr.legacy_category_enrollment_id), 0)
-                    if enr.legacy_category_enrollment_id
+                    if enr.legacy_category_enrollment_id and course_payment_state(enr).get("legacy_category")
                     else 0
                 ),
                 "legacy_category_enrollment_id": (
@@ -4166,6 +4166,8 @@ def public_student_today_lessons(
     out: list[dict] = []
     for enr in rows:
         # [F003][S001] A completed appointment disappears immediately from public check-in choices.
+        if course_redeemed_credits(db, enr) >= enr.total_lessons:
+            continue
         if db.query(Attendance.id).filter(Attendance.course_id == enr.id,
                 Attendance.student_id == student.id, Attendance.session_calendar_date == today).first():
             continue
@@ -5748,6 +5750,9 @@ async def checkin(payload: CheckinInput) -> dict:
         if ctx is None:
             raise HTTPException(status_code=400, detail="Invalid PIN.")
         enrollment, coach, pin_kind = ctx
+        # [F003][S002] Bind the PIN redemption to the package explicitly selected by the student.
+        if payload.course_id is not None and enrollment.id != payload.course_id:
+            raise HTTPException(status_code=400, detail="PIN 不屬於所選課程，請重新選擇課程或核對 PIN。")
         result, event_payload = perform_lesson_checkin(
             db,
             student,
@@ -11346,7 +11351,7 @@ def coach_student_records(
                 installment_periods=_coach_installment_periods(e),
                 legacy_prior_lessons=(
                     category_prior.get(int(e.legacy_category_enrollment_id or 0), 0)
-                    if e.legacy_category_enrollment_id
+                    if e.legacy_category_enrollment_id and course_payment_state(e).get("legacy_category")
                     else 0
                 ),
                 legacy_category_enrollment_id=(

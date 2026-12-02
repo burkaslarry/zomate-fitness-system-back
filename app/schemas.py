@@ -240,6 +240,8 @@ class CheckinInput(BaseModel):
     pin_code: str = Field(min_length=4, max_length=10)
     phone: str | None = None
     student_id: int | None = None
+    # [F003][S002] Optional for older clients; current picker binds redemption to one package.
+    course_id: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def exactly_one_identity(self) -> "CheckinInput":

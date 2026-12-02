@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+### [F003][S002] Package-bound check-in / 按課程簽到
+Check-in accepts `course_id` and verifies that the PIN belongs to the selected package.
+Completed packages are excluded from today's picker. Imported prior attendance belongs only to legacy shells, never renewals.
+簽到核對所選課程與 PIN；用完的課程不再提供簽到。舊帳已上堂數只屬舊 package，不套用於續約。
+
 ### [F008][S005] Calendar package credits / 日曆剩餘堂數
 `GET /api/coach/sessions` returns `remaining_lessons` per package using duration-aware redemption.
 日曆按 package 計算餘下堂數，保留半堂數值，不混合新舊 package 餘額。
