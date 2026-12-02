@@ -195,7 +195,7 @@ def test_legacy_shell_total_resyncs_after_prior_update(db_session):
     # [F003][S007] Import uses an explicitly qualified coach under the current API contract.
     db_session.add(CoachSkill(coach_id=coach.id, course_category_id=category.id))
     db_session.commit()
-    admin = AppUser(username="ops", role="ADMIN", password_salt="", password_hash="")
+    admin = AppUser(username="masterzoe", role="ADMIN", password_salt="", password_hash="")
 
     first = main.admin_upsert_category_enrollment(
         student.id,

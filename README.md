@@ -30,6 +30,12 @@ Admin confirmation accepts optional `deduct_lessons` (integer, default `0`, firs
 
 ### [F003][S005] Course lesson history / 逐堂記錄
 
+Master-only corrections: course lesson totals and manually entered attendance dates are audited.
+`PATCH /api/admin/courses/{id}/lesson-counts` accepts an optional total; manual attendance dates
+use `PATCH /api/admin/courses/{id}/attendance/{attendance_id}/date`. Real check-ins remain protected.
+只有 Master 可修正總堂／已上堂數及補登簽到日期；普通 Admin 不可直接改堂或於確認付款時扣首堂。
+學生頁點擊課程即可操作，修改須填原因；補登日期需核對實際上課日。
+
 `GET /api/admin/students/{student_id}/courses/{course_id}/lessons` is read-only and
 requires ADMIN/CLERK authentication. It validates the student's course ownership (including
 explicit shared-package partners), returns confirmed bookings, cancellations and course-scoped

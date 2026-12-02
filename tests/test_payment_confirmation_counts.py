@@ -15,7 +15,7 @@ from test_client_payment_flow import _course
 
 def _admin():
     """[F007][S005] Isolated staff identity."""
-    return SimpleNamespace(role="ADMIN", username="qa")
+    return SimpleNamespace(role="ADMIN", username="masterzoe")
 
 
 def _prepare(db, monkeypatch):

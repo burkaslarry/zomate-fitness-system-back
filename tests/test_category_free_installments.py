@@ -34,7 +34,7 @@ def _seed(db):
 
 
 def _admin():
-    return AppUser(username="ops", role="ADMIN", password_salt="", password_hash="")
+    return AppUser(username="masterzoe", role="ADMIN", password_salt="", password_hash="")
 
 
 def _create(db, student, category, installments, lessons=20):

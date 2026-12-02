@@ -812,7 +812,16 @@ class CourseLessonCountsUpdate(BaseModel):
 
     model_config = {"extra": "forbid"}
     attended_lessons: float = Field(ge=0, le=999, multiple_of=0.5, strict=True)
+    total_lessons: int | None = Field(default=None, ge=1, le=999, strict=True)
     reason: str | None = Field(default=None, max_length=255)
+
+
+class CourseAttendanceDateUpdate(BaseModel):
+    """[F003][S005] Master supplies an actual date for a manually entered attendance row."""
+
+    model_config = {"extra": "forbid"}
+    session_date: date
+    reason: str = Field(min_length=1, max_length=255)
 
 
 class CourseInstallmentReminderUpdate(BaseModel):

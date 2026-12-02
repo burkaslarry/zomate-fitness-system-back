@@ -146,6 +146,7 @@ from .schemas import (
     CourseInstallmentReminderUpdate,
     CourseInstallmentMarkPaid,
     CourseLessonCountsUpdate,
+    CourseAttendanceDateUpdate,
     CourseInstallmentNoUpload,
     CourseOut,
     CourseReschedule,
@@ -7220,6 +7221,7 @@ def admin_confirm_category_installment(
     _unlock_pin_for_category_confirm(db, course, installment_no)
     # [F004][S002] The category confirmation owns the same optional atomic first-period debit.
     if payload is not None and payload.deduct_lessons and not course_payment_state(course).get("confirmation_lesson_debit_applied"):
+        require_master_admin(user)
         if installment_no != 1:
             raise HTTPException(status_code=400, detail="只可在首期確認時扣除首 N 堂。")
         _set_course_attended_lessons(db, course, course_redeemed_credits(db, course) + payload.deduct_lessons, user, "payment_confirmation")
@@ -7674,6 +7676,10 @@ def admin_upsert_category_enrollment(
         .first()
     )
     if existing:
+        # [F004][S002] Existing ledger corrections follow the same Master boundary as package counts.
+        if (payload.total_lessons != existing.total_lessons or
+            payload.lessons_already_taken != _category_prior_lessons_imported(db, student.id, existing.id)):
+            require_master_admin(user)
         delta = payload.total_lessons - existing.total_lessons
         if delta != 0:
             existing.total_lessons = payload.total_lessons
@@ -9689,16 +9695,69 @@ def admin_get_course_lesson_counts(course_id: int,
 
 @app.patch("/api/admin/courses/{course_id}/lesson-counts")
 def admin_course_lesson_counts(course_id: int, payload: "CourseLessonCountsUpdate",
-    db: Session = Depends(get_db), user: AppUser = Depends(require_admin)) -> dict:
+    db: Session = Depends(get_db), user: AppUser = Depends(require_master_admin)) -> dict:
     """[F004][S002] Convert displayed attended to internal redeemed credits before audited correction."""
     enr = db.query(CourseEnrollment).filter(CourseEnrollment.id == course_id).with_for_update().first()
     if not enr or _is_deleted(db, "course_enrollments", course_id) or _is_deleted(db, "students", enr.student_id):
         raise HTTPException(status_code=404, detail="Course not found.")
     prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
              if course_payment_state(enr).get("legacy_category") else 0)
+    # [F004][S002] A capacity correction changes balance once; imported prior stays outside the shell.
+    new_total = getattr(payload, "total_lessons", None)
+    if new_total is not None:
+        if new_total < payload.attended_lessons or new_total <= prior:
+            raise HTTPException(status_code=400, detail="總堂數不可少於已上堂數，亦須大於舊帳已上堂數。")
+        old_total = enr.total_lessons
+        new_internal = new_total - prior
+        delta = new_internal - old_total
+        if delta:
+            student = db.query(Student).filter(Student.id == enr.student_id).with_for_update().one()
+            balance = _lesson_balance_sum(db, student.id)
+            if balance + delta < student_scheduled_unredeemed_credits(db, student.id):
+                raise HTTPException(status_code=400, detail="總堂數調整後不足以支付已排課堂。")
+            enr.total_lessons = new_internal
+            if enr.legacy_category_enrollment_id:
+                category = db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
+                category.total_lessons += delta
+            apply_lesson_ledger_delta(db, student, delta, "master_course_total_adjustment",
+                enrollment_id=enr.legacy_category_enrollment_id, created_by_role=user.role.lower())
+            db.add(AuditLog(action="course_total_lessons_edit", student_id=student.id, course_id=enr.id,
+                detail=json.dumps({"before": old_total + prior, "after": new_total, "edited_by": user.username,
+                                   "reason": payload.reason}, ensure_ascii=False)))
     result = _set_course_attended_lessons(db, enr, payload.attended_lessons - prior, user, payload.reason)
     db.commit()
     return result
+
+
+@app.patch("/api/admin/courses/{course_id}/attendance/{attendance_id}/date")
+def master_course_attendance_date(course_id: int, attendance_id: int, payload: "CourseAttendanceDateUpdate",
+    db: Session = Depends(get_db), user: AppUser = Depends(require_master_admin)) -> dict:
+    """[F003][S005] Correct a manual attendance date without changing credited lessons."""
+    enr = db.query(CourseEnrollment).filter(CourseEnrollment.id == course_id).with_for_update().first()
+    if not enr or _is_deleted(db, "course_enrollments", course_id) or _is_deleted(db, "students", enr.student_id):
+        raise HTTPException(status_code=404, detail="Course not found.")
+    row = db.query(Attendance).filter(Attendance.id == attendance_id, Attendance.course_id == course_id,
+        Attendance.student_id == enr.student_id).with_for_update().first()
+    if not row or row.remarks != "admin_course_count_adjustment":
+        raise HTTPException(status_code=400, detail="只可修正 Master 補登的簽到日期。")
+    if payload.session_date > now_hk().date():
+        raise HTTPException(status_code=400, detail="簽到日期不可在將來。")
+    if db.query(Attendance).filter(Attendance.course_id == course_id, Attendance.id != row.id,
+        Attendance.session_calendar_date == payload.session_date).first():
+        raise HTTPException(status_code=409, detail="此課程當日已有簽到紀錄。")
+    before = row.session_calendar_date
+    before_credits = course_redeemed_credits(db, enr)
+    row.session_calendar_date = payload.session_date
+    row.attended_at = datetime.combine(payload.session_date, time(4))
+    db.flush()
+    if course_redeemed_credits(db, enr) != before_credits:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="此日期排課時長不同，請先核對堂數，不能只移動日期。")
+    db.add(AuditLog(action="course_attendance_date_edit", student_id=enr.student_id, course_id=enr.id,
+        detail=json.dumps({"attendance_id": row.id, "before": before.isoformat(),
+            "after": payload.session_date.isoformat(), "reason": payload.reason, "edited_by": user.username}, ensure_ascii=False)))
+    db.commit()
+    return {"ok": True}
 
 
 @app.patch("/api/admin/courses/{course_id}/installment-paid")
@@ -9855,6 +9914,7 @@ def admin_course_mark_installment_paid(
             linked_pay.paid_at = datetime.utcnow()
     # [F004][S002] Confirmation and optional debit commit together; paid replays return above.
     if payload.deduct_lessons and "confirmation_lesson_debit_applied" not in state:
+        require_master_admin(user)
         if payload.installment_no != 1:
             raise HTTPException(status_code=400, detail="只可在首期確認時扣除首 N 堂。")
         _set_course_attended_lessons(db, enr, course_redeemed_credits(db, enr) + payload.deduct_lessons, user, "payment_confirmation")

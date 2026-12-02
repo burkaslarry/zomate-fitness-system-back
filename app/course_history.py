@@ -28,7 +28,9 @@ def course_lesson_history(db, enrollment):
         })
     for day, row in by_date.items():
         entry = rows.setdefault(day, {"date": day.isoformat(), "start_time": None, "end_time": None})
-        entry.update(status="已簽到", attended_at=utc_to_hk(row.attended_at).isoformat())
+        manual = row.remarks == "admin_course_count_adjustment"
+        entry.update(status="已簽到", attended_at=utc_to_hk(row.attended_at).isoformat(),
+                     attendance_id=row.id, manual=manual)
     return {"course_id": enrollment.id, "course_title": enrollment.title,
             "total_lessons": enrollment.total_lessons,
             "lessons": [rows[day] for day in sorted(rows)]}
