@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F008][S005]` Session lesson_no stays tied to original booking order across date filters and rescheduling. Original imported packages include paper lessons before the scheduled series, so the last lesson remains 10/10.
+課堂次序按原有排程順序，切換日期及改期後維持不變；舊 package 計入匯入前堂次，最後一堂顯示 10/10。
+
 `[F003][S005]` Coach package facts expose course total, confirmed received amounts and package-linked payment dates. Unknown historical amounts/dates remain null. Session display totals include original paper lessons without changing redemption capacity; renewal totals stay independent.
 教練學生詳情顯示課程總額、已確認收款及 package 付款日期；歷史未有記錄的資料保留空值。課堂顯示總數包含原有紙本已上堂數，扣堂容量及續約總數維持獨立。
 

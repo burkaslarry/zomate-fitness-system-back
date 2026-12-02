@@ -156,7 +156,9 @@ def build_coach_session_rows(
 
             if end_dt <= start_dt:
                 end_dt = start_dt + timedelta(hours=1)
-            lesson_no = sorted(o for _a, _b, o in booked_slots).index(original_date) + 1
+            # [F008][S005] Original date keeps rescheduled lessons stable; imported lessons precede the shell.
+            display_total = package_display_total(db, enr)
+            lesson_no = sorted(o for _a, _b, o in booked_slots).index(original_date) + 1 + max(0, display_total - enr.total_lessons)
 
             coach = enr.coach
             rows.append(
@@ -184,7 +186,7 @@ def build_coach_session_rows(
                     ),
                     "course_title": enr.title,
                     "lesson_no": lesson_no,
-                    "total_lessons": package_display_total(db, enr),
+                    "total_lessons": display_total,
                     "branch_code": branch.code if branch else None,
                     "remaining_lessons": remaining_lessons,
                     "original_session_date": original_date.isoformat(),
