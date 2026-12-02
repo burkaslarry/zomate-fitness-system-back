@@ -6698,6 +6698,27 @@ def admin_update_payment_record(record_type: str, ref_id: int, payload: PaymentR
     return {"ok": True, "record": updated}
 
 
+@app.get("/api/admin/students/{student_id}/courses/{course_id}/lessons")
+def admin_student_course_lessons(
+    student_id: int,
+    course_id: int,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_admin_or_clerk),
+) -> dict:
+    """[F003][S005] Staff-only course history; bind course id to the requested student."""
+    from .course_history import course_lesson_history
+
+    enrollment = db.query(CourseEnrollment).filter(CourseEnrollment.id == course_id).first()
+    if enrollment is None or _is_deleted(db, "students", student_id):
+        raise HTTPException(status_code=404, detail="Course not found for this student.")
+    # [F003][S005] A partner may read only their explicitly linked shared package.
+    if enrollment.student_id != student_id:
+        group = duo_group_for_legacy_category(db, enrollment.legacy_category_enrollment_id)
+        if group is None or student_id not in duo_member_student_ids(group):
+            raise HTTPException(status_code=404, detail="Course not found for this student.")
+    return course_lesson_history(db, enrollment)
+
+
 @app.get("/api/admin/payment-records/{record_type}/{ref_id}/receipt.pdf")
 def admin_payment_record_receipt_pdf(
     record_type: str,

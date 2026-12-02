@@ -28,6 +28,16 @@ Admin confirmation accepts optional `deduct_lessons` (integer, default `0`, firs
 
 ## Environment
 
+### [F003][S005] Course lesson history / 逐堂記錄
+
+`GET /api/admin/students/{student_id}/courses/{course_id}/lessons` is read-only and
+requires ADMIN/CLERK authentication. It validates the student's course ownership (including
+explicit shared-package partners), returns confirmed bookings, cancellations and course-scoped
+attendance, and never creates weekly dates or exposes PINs.
+
+逐堂記錄只供職員查看，必須驗證學生與課程的所屬關係；一對二同伴只可查看已連結共用課程。
+已取消及實際簽到日期保留，未排課不推算日期。測試：`.venv/bin/python -m pytest tests/test_course_history.py`。
+
 ### [F004][S002] Official receipt PDF / 正式收據
 
 Admin and coach receipt downloads read payment method, amount, purchase type/lesson count,

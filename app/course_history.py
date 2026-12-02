@@ -1,0 +1,34 @@
+"""[F003][S005] Read-only, course-scoped lesson history without inferred weekly bookings."""
+
+from .enrollment_schedule import confirmed_lesson_slots
+from .models import Attendance, CourseSessionOverride
+from .timezone import utc_to_hk
+
+
+def course_lesson_history(db, enrollment):
+    """[F003][S005] Merge explicit bookings, cancelled slots and actual course attendance."""
+    attendance = db.query(Attendance).filter(
+        Attendance.course_id == enrollment.id,
+        Attendance.student_id == enrollment.student_id,
+    ).order_by(Attendance.session_calendar_date, Attendance.id).all()
+    by_date = {row.session_calendar_date: row for row in attendance}
+    rows = {}
+    for start, end, original in confirmed_lesson_slots(db, enrollment):
+        rows[start.date()] = {
+            "date": start.date().isoformat(), "start_time": start.strftime("%H:%M"),
+            "end_time": end.strftime("%H:%M"), "status": "未簽到", "attended_at": None,
+        }
+    for override in db.query(CourseSessionOverride).filter(
+        CourseSessionOverride.enrollment_id == enrollment.id,
+        CourseSessionOverride.action == "cancelled",
+    ).all():
+        rows.setdefault(override.original_date, {
+            "date": override.original_date.isoformat(), "start_time": None,
+            "end_time": None, "status": "已取消", "attended_at": None,
+        })
+    for day, row in by_date.items():
+        entry = rows.setdefault(day, {"date": day.isoformat(), "start_time": None, "end_time": None})
+        entry.update(status="已簽到", attended_at=utc_to_hk(row.attended_at).isoformat())
+    return {"course_id": enrollment.id, "course_title": enrollment.title,
+            "total_lessons": enrollment.total_lessons,
+            "lessons": [rows[day] for day in sorted(rows)]}
