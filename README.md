@@ -227,9 +227,9 @@ Coach-approved initial slots may be today or tomorrow. Each next lesson must be 
 
 ### [F005][S003] Student booking delivery / 學生排課通知 (2026-12-02)
 
-Production omitted `schedule_booking_student` from `WHATSAPP_TEMPLATE_MAP`; those notices were logged only, while coach/check-in routes remained mapped. `app/whatsapp_business.py` now defaults this key to the existing Meta-approved `zomate_booking_confirmation` (`zh_HK`, zero variables). Explicit mappings take precedence. This approved body asks students to log in for lesson details; it does **not** include a PIN, counts or lesson time. `app/main.py` logs the actual generic body when this route is used. Regression tests use a stub sender; no student messages are sent by tests. Historical dry-runs are not automatically retried.
+Student booking/rescheduling in `app/payment_notifications.py` uses existing payment mappings: no installments + unpaid → `payment_student_pending`; no installments + paid → `payment_student_full`; installments, paid or unpaid → `payment_student_installment`. The selected course supplies money, PIN and counts; the actual booked slot supplies `next_lesson_date`. Coach booking notifications retain `schedule_booking_coach`. The temporary generic booking fallback has been removed. Tests: `tests/test_booking_payment_templates.py`. Historical dry-runs are not automatically retried.
 
-正式設定漏咗學生排課 key，導致只記錄而未提交 Meta。現預設使用已批准「預約確認」範本，請學生登入查看日期、時間及教練；此範本不含 PIN／堂數。日誌記錄實際範本文字；保留自訂對應優先，舊失敗訊息不會自動重發。
+學生上堂通知按付款狀態選現有範本：冇分期未付款用 pending；冇分期已付款用 full；有分期不論付款與否均用 installment。金額／PIN／堂數取自所選課程，上堂時間取實際預約。教練通知不變，移除臨時通用預約 fallback。舊漏發紀錄不會自動重發。
 
 ### [F008][S005] Calendar / 教練日曆
 Day/week use hourly appointment blocks with overlap lanes; month shows every booked appointment. “今天” and period navigation share the same API and display full details on click.

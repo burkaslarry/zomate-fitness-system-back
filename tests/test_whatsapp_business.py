@@ -41,8 +41,8 @@ def test_verify_whatsapp_webhook_signature_valid() -> None:
 
 
 @pytest.mark.parametrize("raw", ["", "{}", "{invalid", "[]"])
-def test_student_booking_uses_approved_fallback(monkeypatch, raw) -> None:
-    """[F005][S003] Missing deployment mapping still reaches the Meta sender."""
+def test_unmapped_booking_does_not_invent_fallback(monkeypatch, raw) -> None:
+    """[F005][S003] Unmapped keys cannot silently select a generic template."""
     from app import whatsapp_business as wa
 
     monkeypatch.setattr(wa.settings, "whatsapp_template_map", raw)
@@ -61,9 +61,9 @@ def test_student_booking_uses_approved_fallback(monkeypatch, raw) -> None:
         "85290000000", "preview with PIN", template_key="schedule_booking_student",
         template_context={"pin": "12345", "next_lesson_date": "2026-12-10 17:00"},
     )
-    assert result.ok and not result.dry_run
-    assert calls == [("85290000000", "zomate_booking_confirmation", {"language_code": "zh_HK", "body_parameters": []})]
-    assert "schedule_booking_student" in wa.WhatsAppBusinessClient().status()["template_map_keys"]
+    assert result.dry_run
+    assert calls == []
+    assert "schedule_booking_student" not in wa.WhatsAppBusinessClient().status()["template_map_keys"]
 
 
 def test_student_booking_explicit_mapping_wins(monkeypatch) -> None:
@@ -77,25 +77,6 @@ def test_student_booking_explicit_mapping_wins(monkeypatch) -> None:
         "name": "dedicated", "language": "en", "body_params": ["pin", "coach_name"],
     }
     assert wa.resolve_meta_template("unknown_event") is None
-
-
-def test_booking_log_records_actual_approved_body(monkeypatch, db_session) -> None:
-    """[F005][S003] Accepted generic notices must not claim the PIN preview was sent."""
-    from app import main
-    from app.models import Student, WhatsAppLog
-    from app.whatsapp_business import BOOKING_CONFIRMATION_BODY, BOOKING_CONFIRMATION_NAME, WhatsAppSendResult
-
-    student = Student(full_name="Booking log test", phone="+85290000000", whatsapp_reminder_opt_in=True)
-    db_session.add(student)
-    db_session.flush()
-    monkeypatch.setattr(main, "dispatch_reminder", lambda *args, **kwargs: WhatsAppSendResult(
-        ok=True, dry_run=False, template_name=BOOKING_CONFIRMATION_NAME, message_id="stub",
-    ))
-    main.log_whatsapp(db_session, student, student.phone, "preview PIN 12345",
-                      template_key="schedule_booking_student", template_context={})
-    db_session.flush()
-    log = db_session.query(WhatsAppLog).filter_by(student_id=student.id).one()
-    assert log.message == "[api_accepted] " + BOOKING_CONFIRMATION_BODY
 
 
 def test_verify_whatsapp_webhook_signature_rejects_tampered_body() -> None:

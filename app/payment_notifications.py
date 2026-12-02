@@ -305,6 +305,7 @@ def send_payment_whatsapp_notifications(
     amount: float | None = None,
     full_payment: bool = False,
     log_messages: bool = True,
+    booking_lesson_date: str | None = None,
 ) -> dict[str, Any]:
     """[F005][S003] Render templates and log WhatsApp messages for student (+ optional coach)."""
     enr = _resolve_course_enrollment(db, student.id, course_enrollment_id)
@@ -332,6 +333,13 @@ def send_payment_whatsapp_notifications(
         plan = db.get(InstallmentPlan, installment_plan_id)
         if plan and plan.total_installments > 1:
             is_installment = True
+
+    # [F005][S003] Booking notices retain installment routing even when fully paid.
+    if booking_lesson_date is not None:
+        is_installment = len(segments) > 1
+        if installment_plan_id is not None:
+            plan = db.get(InstallmentPlan, installment_plan_id)
+            is_installment = is_installment or bool(plan and plan.total_installments > 1)
 
     course_title = enr.title if enr else "—"
     if course_title == "—" and installment_plan_id is not None:
@@ -477,7 +485,7 @@ def send_payment_whatsapp_notifications(
         student=student,
         course_title=course_title,
         pin=pin,
-        next_lesson_date=_format_next_lesson_date(enr),
+        next_lesson_date=booking_lesson_date if booking_lesson_date is not None else _format_next_lesson_date(enr),
         lessons_attended=attended_display,
         lessons_remaining=remaining,
         payment_status=payment_status,
@@ -494,6 +502,9 @@ def send_payment_whatsapp_notifications(
         is_installment=is_installment,
         audience="student",
     )
+    # [F005][S003] Unpaid installments still use the installment template for bookings.
+    if booking_lesson_date is not None and is_installment:
+        student_key = "payment_student_installment"
     student_msg = render_whatsapp_template(get_template_body(db, student_key), ctx)
     if log_messages:
         log_whatsapp_fn(
@@ -513,6 +524,7 @@ def send_payment_whatsapp_notifications(
             "message": student_msg,
             "wa_me_url": wa_me_link(student.phone, student_msg),
             "template_key": student_key,
+            "template_context": ctx,
         },
         "coach": None,
     }
@@ -543,7 +555,7 @@ def send_payment_whatsapp_notifications(
         }
 
     # [F002][S003] 一對二 only — duplicate student payment WhatsApp to companion B.
-    if duo_group is not None:
+    if duo_group is not None and log_messages:
         for peer_id in duo_member_student_ids(duo_group):
             if int(peer_id) == int(student.id):
                 continue
@@ -627,8 +639,8 @@ def send_schedule_booking_whatsapp(
 ) -> dict[str, Any]:
     """[F005][S003]
     Feature: Balance Sync & Integrations
-    Step: WhatsApp after coach books / confirms schedule (not payment templates)
-    Logic: Match reminder_student.txt 教練booking wording.
+    Step: WhatsApp after coach books / confirms schedule
+    Logic: Student uses course payment status templates; coach retains booking wording.
            Prefer ``lesson_start`` (the slot just booked) over enrollment.series start —
            「排下一堂」stores the appointment on CourseSessionOverride only.
     """
@@ -667,44 +679,40 @@ def send_schedule_booking_whatsapp(
     if lesson_updated:
         lesson_when = f"{lesson_when} (已更新)"
     coach_name = (coach.full_name if coach else "") or "—"
-    pin = str(enrollment.checkin_pin or "—")
-    msg = (
-        f"【Zomate 開課】{enrollment.title}\n"
-        f"{students_line}\n"
-        f"課堂 PIN：{pin}\n"
-        f"上堂時間 : {lesson_when}\n"
-        f"教練 : {coach_name}\n"
-        f"已上堂數: {attended_display}\n"
-        f"餘下堂數: {remaining}\n"
-        f"付款狀態: {payment_status}\n"
-        "如需要改期，請於24小時前通知教練"
-    )
-    student_ctx = {
-        "student_name": packed_name,
-        "student_phone": packed_phone,
-        "course_title": enrollment.title,
-        "pin": pin,
-        "next_lesson_date": lesson_when,
-        "coach_name": coach_name,
-        "lessons_attended": str(attended_display),
-        "lessons_remaining": str(remaining),
-        "payment_status": payment_status,
-        "branch_code": branch_code or "",
-    }
     result: dict[str, Any] = {"student": None, "coach": None}
+    # [F005][S003] Use existing payment templates with this course's money and booked slot.
+    plan = None
+    if enrollment.legacy_category_enrollment_id:
+        plan = db.query(InstallmentPlan).filter(
+            InstallmentPlan.enrollment_id == enrollment.legacy_category_enrollment_id,
+        ).first()
+    # [F005][S003] Legacy plans use recorded paid rows; an unpaid plan is not paid by import.
+    booking_paid = bool(payment_state.get("confirmed") or payment_state.get("fully_paid"))
+    if enrollment.legacy_category_enrollment_id:
+        booking_paid = bool(sum_installment_paid_amount(plan.payments) > 0) if plan else True
+    student_notification = send_payment_whatsapp_notifications(
+        db, log_whatsapp_fn, student=student,
+        receipt_confirmed=booking_paid,
+        notify_coach=False, course_enrollment_id=enrollment.id,
+        installment_plan_id=plan.id if plan else None,
+        log_messages=False, booking_lesson_date=lesson_when,
+    )["student"]
+    student_key = student_notification["template_key"]
+    student_ctx = student_notification["template_context"]
+    msg = student_notification["message"]
     log_whatsapp_fn(
         db,
         student,
         student.phone,
         msg,
-        template_key="schedule_booking_student",
+        template_key=student_key,
         template_context=student_ctx,
     )
     result["student"] = {
         "recipient": student.phone,
         "message": msg,
         "wa_me_url": wa_me_link(student.phone, msg),
-        "template_key": "schedule_booking_student",
+        "template_key": student_key,
         "template_context": student_ctx,
     }
     if notify_coach and coach and (coach.phone or "").strip():
@@ -757,7 +765,7 @@ def send_schedule_booking_whatsapp(
                 triggering_student=student,
                 recipient=peer,
                 message=student_msg,
-                template_key="schedule_booking_student",
+                template_key=student_key,
                 template_context=result["student"].get("template_context"),
             )
     return result
