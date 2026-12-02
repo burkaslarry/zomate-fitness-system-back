@@ -619,17 +619,17 @@ def _build_official_receipt_pdf_bytes(
     """[F004][S002]
     Feature: Admin Reports & Financials
     Step: Official receipt PDF generation
-    Logic: A4 layout with the company logo, mixed MSung-Light/Helvetica text, a wrapped
-    description column and a reserved right-aligned amount column (no overlapping text),
-    a summary block and a company-chop footer.
+    Logic: Use the official paper receipt wording and embed Traditional Chinese glyphs
+    so desktop PDF readers do not need an installed CJK font.
     """
     from reportlab.lib.colors import HexColor
     from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.pdfbase.ttfonts import TTFont
 
-    if "STSong-Light" not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
-    cjk = "STSong-Light"
+    cjk = "ZomateNotoSansTC"
+    if cjk not in pdfmetrics.getRegisteredFontNames():
+        font_path = Path(__file__).resolve().parent / "assets" / "NotoSansTC.ttf"
+        pdfmetrics.registerFont(TTFont(cjk, str(font_path)))
 
     ink = HexColor("#2d2422")
     muted = HexColor("#8a7f7b")
@@ -654,6 +654,7 @@ def _build_official_receipt_pdf_bytes(
     left, right = 48.0, width - 48.0
 
     def text_width(text: str, size: float, latin: str = "Helvetica") -> float:
+        """[F004][S002] Measure the actual embedded/Latin font runs before placement."""
         return sum(canvas.stringWidth(chunk, font, size) for font, chunk in segments(text, latin))
 
     def draw_text(
@@ -666,6 +667,7 @@ def _build_official_receipt_pdf_bytes(
         color=ink,
         align: str = "left",
     ) -> float:
+        """[F004][S002] Draw aligned text using the same fonts used for measurement."""
         total = text_width(text, size, latin)
         if align == "center":
             x -= total / 2
@@ -679,6 +681,7 @@ def _build_official_receipt_pdf_bytes(
         return total
 
     def draw_tracked(x: float, y: float, text: str, size: float, tracking: float, color) -> None:
+        """[F004][S002] Draw the receipt heading with consistent letter spacing."""
         canvas.setFont("Helvetica", size)
         canvas.setFillColor(color)
         for ch in text:
@@ -686,6 +689,7 @@ def _build_official_receipt_pdf_bytes(
             x += canvas.stringWidth(ch, "Helvetica", size) + tracking
 
     def wrap(text: str, size: float, max_width: float) -> list[str]:
+        """[F004][S002] Keep long course names inside the item column."""
         lines: list[str] = []
         current = ""
         for ch in text:
@@ -706,7 +710,7 @@ def _build_official_receipt_pdf_bytes(
     canvas.setFillColor(peach)
     canvas.rect(0, height - 6, width, 6, stroke=0, fill=1)
 
-    # Header: company logo image on the left, company address on the right.
+    # [F004][S002] Center the bold company title and both bilingual branch addresses.
     logo_path = Path(__file__).resolve().parent / "assets" / "zomate-logo.png"
     if logo_path.exists():
         canvas.drawImage(
@@ -727,34 +731,36 @@ def _build_official_receipt_pdf_bytes(
         canvas.drawString(left + (42 - z_w) / 2, height - 74, "Z")
         draw_text(left + 54, height - 58, "ZOMATE", 19, latin="Helvetica-Bold")
         draw_tracked(left + 55.5, height - 72, "FITNESS LIMITED", 7.2, 1.6, muted)
-    canvas.setFillColor(muted)
-    canvas.setFont("Helvetica", 8)
-    canvas.drawRightString(right, height - 56, "Zomate Fitness Limited")
-    canvas.drawRightString(right, height - 68, "22/F, No.102 Austin Road")
-    canvas.drawRightString(right, height - 80, "Tsim Sha Tsui, Kowloon, Hong Kong")
+    draw_text(width / 2, height - 48, "Zomate Fitness Limited", 20, latin="Helvetica-Bold", align="center")
+    for offset, address in (
+        (74, "22/F, No.102 Austin Road, Tsim Sha Tsui, Kowloon"),
+        (88, "九龍尖沙咀柯士甸道102號22/F"),
+        (108, "1/F, Well View Commercial Building, No.10 Morrison Street, Hong Kong"),
+        (122, "香港摩利臣街10號宏基商業大廈1/F"),
+    ):
+        draw_text(width / 2, height - offset, address, 8, color=muted, align="center")
 
     canvas.setStrokeColor(rule)
     canvas.setLineWidth(0.8)
-    canvas.line(left, height - 100, right, height - 100)
+    canvas.line(left, height - 138, right, height - 138)
 
     # Title + receipt number.
-    draw_tracked(left, height - 136, "OFFICIAL RECEIPT", 15, 2.2, ink)
-    draw_text(left + 0.5, height - 154, "正式收據", 9.5, color=muted)
+    draw_text(left, height - 174, "Official Receipt", 18, latin="Helvetica-Bold")
     if receipt_no:
         canvas.setFillColor(muted)
         canvas.setFont("Helvetica", 7.5)
-        canvas.drawRightString(right, height - 128, "RECEIPT NO.")
+        canvas.drawRightString(right, height - 160, "RECEIPT NO.")
         canvas.setFillColor(ink)
         canvas.setFont("Helvetica-Bold", 10.5)
-        canvas.drawRightString(right, height - 142, receipt_no)
+        canvas.drawRightString(right, height - 174, receipt_no)
 
     # Details band.
-    band_top = height - 172
+    band_top = height - 204
     canvas.setFillColor(paper)
     canvas.rect(left, band_top - 44, right - left, 44, stroke=0, fill=1)
     canvas.setFillColor(peach)
     canvas.rect(left, band_top - 44, 3, 44, stroke=0, fill=1)
-    columns = [(left + 18, "DATE / 日期", date_str), (left + 190, "NAME / 姓名", name), (left + 360, "TEL / 電話", tel)]
+    columns = [(left + 18, "Date:", date_str), (left + 190, "Name:", name), (left + 360, "Tel.:", tel)]
     for x, label, value in columns:
         draw_text(x, band_top - 16, label, 6.8, color=muted)
         draw_text(x, band_top - 33, value or "—", 10.5)
@@ -763,10 +769,10 @@ def _build_official_receipt_pdf_bytes(
     table_top = band_top - 72
     canvas.setFillColor(ink)
     canvas.rect(left, table_top - 24, right - left, 24, stroke=0, fill=1)
-    draw_text(left + 10, table_top - 16, "DESCRIPTION / 項目", 8, latin="Helvetica-Bold", color=HexColor("#ffffff"))
+    draw_text(left + 10, table_top - 16, "Item", 8, latin="Helvetica-Bold", color=HexColor("#ffffff"))
     canvas.setFillColor(HexColor("#ffffff"))
     canvas.setFont("Helvetica-Bold", 8)
-    canvas.drawRightString(right - 10, table_top - 16, "AMOUNT (HKD)")
+    canvas.drawRightString(right - 10, table_top - 16, "Price")
 
     amount_col = 120.0
     desc_width = (right - left) - amount_col - 30
@@ -784,11 +790,12 @@ def _build_official_receipt_pdf_bytes(
     canvas.setFont("Helvetica-Bold", 12)
     canvas.drawRightString(right - 10, table_top - 42, money)
     if method:
-        draw_text(left + 10, baseline + 4, f"付款方式：{method}", 8.5, color=muted)
+        # [F004][S002] Print this payment's stored method without substituting a template value.
+        draw_text(left + 10, baseline + 4, method, 8.5, color=muted)
 
     # Total block.
     total_y = table_top - 24 - row_height - 44
-    draw_text(right - 10, total_y + 14, "TOTAL / 總額", 8, color=muted, align="right")
+    draw_text(right - 10, total_y + 14, "Total:", 8, color=muted, align="right")
     canvas.setFillColor(ink)
     canvas.setFont("Helvetica-Bold", 17)
     canvas.drawRightString(right - 10, total_y - 6, money)
@@ -800,13 +807,7 @@ def _build_official_receipt_pdf_bytes(
     canvas.setStrokeColor(rule)
     canvas.setLineWidth(0.8)
     canvas.line(left, footer_y + 46, right, footer_y + 46)
-    draw_text(left, footer_y + 26, "Thank you for training with Zomate. / 多謝惠顧。", 8.5, color=muted)
-    canvas.setFillColor(muted)
-    canvas.setFont("Helvetica", 7.5)
-    canvas.drawString(left, footer_y + 12, "This receipt is generated by the Zomate Fitness system.")
-    draw_text(left, 64, "Zomate Fitness Limited | 22/F, No.102 Austin Road, Tsim Sha Tsui, Kowloon", 7.5, color=muted)
-
-    sign_left, sign_right = right - 170, right
+    sign_left, sign_right = left, left + 170
     chop_path = Path(__file__).resolve().parent / "assets" / "zomate-chop.png"
     if chop_path.exists():
         chop_w = 72.0
@@ -836,7 +837,6 @@ def _build_official_receipt_pdf_bytes(
     canvas.setStrokeColor(ink)
     canvas.setLineWidth(0.8)
     canvas.line(sign_left, footer_y + 4, sign_right, footer_y + 4)
-    draw_text(sign_left, footer_y - 10, "Authorised Signature 授權簽署", 7.5, color=muted)
     canvas.setFillColor(ink)
     canvas.setFont("Helvetica-Bold", 8.5)
     canvas.drawString(sign_left, footer_y - 22, "Zomate Fitness Limited")
@@ -844,6 +844,41 @@ def _build_official_receipt_pdf_bytes(
     canvas.showPage()
     canvas.save()
     return packet.getvalue()
+
+
+def _official_receipt_item(*, lessons: int, ratio: str | None = None, category: str | None = None) -> str:
+    """[F004][S002] Describe only the purchased course and lesson count, never staff notes."""
+    category = (category or "").strip()
+    # [F004][S002] Retain distinct class types instead of labelling every course as fitness.
+    for tokens, title in (
+        (("pilates", "普拉提"), "普拉提課程"),
+        (("yoga", "瑜伽", "瑜珈"), "瑜伽課程"),
+        (("thai boxing", "泰拳"), "泰拳課程"),
+    ):
+        if any(token in category.casefold() for token in tokens):
+            return f"{title}{lessons}堂" if lessons > 0 else title
+    normalized_ratio = (ratio or category).replace(" ", "").casefold()
+    duo = any(token in normalized_ratio for token in ("1:2", "1-2", "1on2", "1對2", "一對二"))
+    if ratio or any(token in normalized_ratio for token in ("一對一", "一對二", "1:1", "1:2", "1on1", "1on2", "健身", "personal")):
+        title = "一對二健身課程" if duo else "一對一健身課程"
+    else:
+        title = "課程費用"
+    return f"{title}{lessons}堂" if lessons > 0 else title
+
+
+def _payment_receipt_item(db: Session, projection: dict) -> str:
+    """[F004][S002] Read structured purchase fields without copying CRM labels or coach names."""
+    if projection["record_type"] == "renewal":
+        renewal = db.get(RenewalRecord, projection["ref_id"])
+        return _official_receipt_item(
+            lessons=int(renewal.lessons), ratio=renewal.course_ratio,
+            category=projection.get("category_name"),
+        )
+    if projection.get("category_enrollment_id"):
+        enrollment = db.get(CategoryEnrollment, projection["category_enrollment_id"])
+        return _official_receipt_item(lessons=0, category=enrollment.course_category.name)
+    # [F004][S002] Standalone proof has no reliable lesson/ratio metadata; do not invent it.
+    return "課程費用"
 
 
 def _receipt_pdf_date(value) -> str:
@@ -6691,7 +6726,7 @@ def admin_payment_record_receipt_pdf(
         date_str=_receipt_pdf_date(projection.get("paid_at") or projection.get("created_at")),
         name=student.full_name or "",
         tel=_receipt_pdf_tel(student.phone),
-        item=str(projection.get("label") or ""),
+        item=_payment_receipt_item(db, projection),
         method=(str(projection.get("payment_method") or "").strip() or None),
         price=float(amount),
         receipt_no=f"ZC-{ref_id:05d}",
@@ -10858,7 +10893,10 @@ def coach_enrollment_receipt_pdf(
         date_str=_receipt_pdf_date(renewal.created_at),
         name=enr.student.full_name or "",
         tel=_receipt_pdf_tel(enr.student.phone),
-        item=f"{int(enr.total_lessons or 0)} Lessons – {enr.title}",
+        item=_official_receipt_item(
+            lessons=int(enr.total_lessons or 0), ratio=renewal.course_ratio,
+            category=extract_renewal_category_label(renewal.remarks),
+        ),
         method=(str(renewal.payment_method or "").strip() or None),
         price=float(renewal.amount),
         receipt_no=f"ZE-{enrollment_id:05d}",

@@ -28,6 +28,17 @@ Admin confirmation accepts optional `deduct_lessons` (integer, default `0`, firs
 
 ## Environment
 
+### [F004][S002] Official receipt PDF / 正式收據
+
+Admin and coach receipt downloads read payment method, amount, purchase type/lesson count,
+record date, student name and telephone from the selected database records. The header uses
+a centered bold company name and bilingual Tsim Sha Tsui and Morrison Street addresses.
+Chinese glyphs are embedded using the bundled SIL-licensed Noto Sans TC font.
+
+收據付款方式、金額、報堂及堂數、日期、姓名、電話均讀取實際記錄，不使用預覽固定值。
+公司名稱置中粗體，列出尖沙咀及摩利臣街中英文地址；課程描述不帶教練姓名或內部備註。
+中文字型嵌入 PDF，舊檔須重新下載。驗證：`.venv/bin/python -m pytest tests/test_official_receipt_pdf.py`。
+
 - `DATABASE_URL`: PostgreSQL connection string.
 - `UPLOADS_DIR`: local storage root for photos and receipts, default `./uploads`.
 - `ACTIVE_MEMBER_DAYS`: active badge window, default `30`.
