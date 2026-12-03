@@ -59,3 +59,26 @@ def test_legacy_admin_confirmed_payment_needs_no_uploaded_proof(db_session):
     assert facts["payment_records"][0]["receipt_id"] is None
     assert main._coach_payment_summary(db_session, course, student)[0] == "Paid"
     assert main._enrollment_receipt_source(db_session, course) is None
+
+
+def test_missing_uploaded_payment_date_is_backfilled_once(db_session):
+    """[F004][S002] Persist the requested current timestamp without changing existing dates."""
+    from scripts.backfill_payment_timestamps import backfill
+    from app.models import Receipt
+    student, course, _, _ = _seed(db_session)
+    receipt = Receipt(student_id=student.id, member_hkid="DATE-QA-001", source="RENEWAL", file_path="test.jpg", amount=7600)
+    db_session.add(receipt)
+    db_session.flush()
+    course.payment_state_json = json.dumps({"confirmed": True, "payments": {
+        "full": {"amount": 7600, "receipt_id": receipt.id},
+        "existing": {"amount": 1, "receipt_id": receipt.id, "paid_at": "2026-12-01T00:00:00Z"},
+        "no-proof": {"amount": 1}}})
+    db_session.flush()
+    assert len(backfill(db_session)["changes"]) == 1
+    assert "paid_at" not in json.loads(course.payment_state_json)["payments"]["full"]
+    result = backfill(db_session, apply=True)
+    payments = json.loads(course.payment_state_json)["payments"]
+    assert payments["full"]["paid_at"] == result["changes"][0]["paid_at"]
+    assert payments["existing"]["paid_at"] == "2026-12-01T00:00:00Z"
+    assert "paid_at" not in payments["no-proof"]
+    assert backfill(db_session, apply=True)["changes"] == []

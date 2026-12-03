@@ -162,6 +162,10 @@ The F01-F04 verifier creates unique test data and checks:
 
 ### [F003][S007] Package isolation / 套票隔離
 
+[F004][S002] `scripts/backfill_payment_timestamps.py` previews confirmed uploaded payments missing `paid_at`. Explicit `--apply` persists the current UTC timestamp once, with an audit entry and `paid_at_source=backfilled_current_timestamp`. Existing dates and payments without matching student proof remain unchanged. No notifications are sent.
+
+按用戶要求，有上傳且已確認付款但缺少 `paid_at` 的紀錄，以補記當刻時間存入一次，附來源及 audit；原有日期及無憑證紀錄保留，不發通知。
+
 Release tag: `prod/1.33` (2026-12-03). Scope: package credit isolation, historical paper attendance, coach receipt attribution and waived-proof payment display. Production data correction was applied once for the verified renewal reset; the repair script is idempotent and is not run by deployment.
 
 版本標籤：`prod/1.33`。舊套票勾選「無需上傳付款證明」後經 Admin 確認，仍屬已付款；豁免狀態獨立顯示，不能借用新套票收據。正式 PDF 只在有該套票付款來源時提供。
