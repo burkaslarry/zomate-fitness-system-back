@@ -587,7 +587,7 @@ def build_payment_records(
                     proof = None
                 if pay.paid_at:
                     pay_status: PaymentRecordStatus = "paid"
-                elif proof:
+                elif proof or pay.no_document_required:
                     pay_status = "pending_confirmation"
                 else:
                     pay_status = "outstanding"

@@ -41,6 +41,10 @@ uvicorn app.main:app --reload
 
 ### [F004][S002][S007] Payment confirmation and package counts / 付款確認及套餐堂數
 
+[F004][S001] Admin summary exposes `pending_payment_confirmations`, counted from the same `pending_confirmation` payment records as the actionable payment queue (including full payments). Master/Admin see the same count; confirmed payments leave the queue.
+
+後台首頁「待 Admin 確認付款」使用付款紀錄同一待確認狀態計數，涵蓋全額付款；確認後移出清單。
+
 Admin confirmation accepts optional `deduct_lessons` (integer, default `0`, first period only) on `PATCH /api/admin/courses/{id}/installment-paid` (`student_id`, `installment_no`) and `PATCH /api/admin/installment-plans/{id}/payments/{no}/confirm` (`amount` optional). Proof must be an existing, non-deleted receipt owned by the student and explicitly linked through the course, its renewal (first period only), or its category installment period. Confirmation and the optional historical attendance/ledger debit commit together; replay does not debit again.
 
 `PATCH /api/admin/courses/{id}/lesson-counts` is ADMIN-only; body: `attended_lessons` (absolute integer), optional `reason`. It preserves real check-ins, adjusts only tagged historical rows, audits the actor and before/after counts, and posts the matching ledger difference. Response: `ok`, `course_id`, `student_id`, `total_lessons`, `attended_lessons`, `remaining_lessons`, `lesson_balance`. Counts cannot exceed package capacity or consume credit reserved for booked sessions.
