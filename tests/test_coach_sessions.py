@@ -162,4 +162,5 @@ def test_coach_payment_summary_pending_without_receipt(db_session):
 
     pay_st, inst_st, _, _ = _coach_payment_summary(db_session, enr, student)
     assert pay_st == "Pending"
-    assert inst_st == "待補收據"
+    # [F003][S003] An unrelated renewal cannot establish this course's payment evidence.
+    assert inst_st == "待付款"

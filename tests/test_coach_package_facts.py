@@ -41,3 +41,21 @@ def test_package_payment_history_is_confirmed_and_idempotent(db_session):
     state["pending_payments"] = {"2": {"amount": 3000}}
     course.payment_state_json = json.dumps(state)
     assert package_money_facts(db_session, course)["amount_paid"] == 3000
+
+
+def test_legacy_admin_confirmed_payment_needs_no_uploaded_proof(db_session):
+    """[F004][S002] Waived proof is independent from confirmed payment and receipt ownership."""
+    student, course, _, _ = _seed(db_session, prior=9)
+    plan = main.InstallmentPlan(enrollment_id=course.legacy_category_enrollment_id, total_installments=1)
+    db_session.add(plan)
+    db_session.flush()
+    db_session.add(main.InstallmentPayment(installment_plan_id=plan.id, installment_no=1,
+        amount=7600, due_date=course.scheduled_start.date(), status="paid",
+        paid_at=course.scheduled_start, no_document_required=True))
+    db_session.flush()
+    facts = package_money_facts(db_session, course)
+    assert facts["amount_paid"] == 7600
+    assert facts["payment_records"][0]["no_document_required"] is True
+    assert facts["payment_records"][0]["receipt_id"] is None
+    assert main._coach_payment_summary(db_session, course, student)[0] == "Paid"
+    assert main._enrollment_receipt_source(db_session, course) is None

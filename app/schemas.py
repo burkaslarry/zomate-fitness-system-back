@@ -659,6 +659,9 @@ class CoachStudentEnrollmentOut(BaseModel):
     amount_total: float | None = None
     amount_paid: float | None = None
     payment_records: list[dict] = []
+    # [F003][S005] Detail preserves history while booking only permits positive package credits.
+    remaining_lessons: float = 0
+    receipt_available: bool = False
 
 
 class CoachStudentCheckinOut(BaseModel):

@@ -1,17 +1,45 @@
 """[F003][S005] Display facts for coach packages; never infer money from unrelated receipts."""
 
 from .course_payment_state import course_payment_state
-from .models import CategoryEnrollment, Receipt, RenewalRecord, InstallmentPlan, InstallmentPayment
+from .models import CategoryEnrollment, Receipt, RenewalRecord, InstallmentPlan, InstallmentPayment, CourseEnrollment, AuditLog
 from .payment_records import payment_created_at_iso
+import json
+
+
+def legacy_package_facts(db, enrollment):
+    """[F003][S007] Preserve paper facts before a later same-category renewal reset its ledger."""
+    category = db.get(CategoryEnrollment, enrollment.legacy_category_enrollment_id)
+    if category is None:
+        return {"total": enrollment.total_lessons, "prior": 0}
+    cutoff = db.query(CourseEnrollment.created_at).filter(
+        CourseEnrollment.legacy_category_enrollment_id == category.id,
+        CourseEnrollment.id > enrollment.id,
+    ).order_by(CourseEnrollment.created_at.asc()).first()
+    rows = db.query(AuditLog).filter(AuditLog.student_id == enrollment.student_id,
+        AuditLog.action.in_(["category_prior_lessons_import", "category_enrollment_create"])).order_by(AuditLog.id).all()
+    prior = 0
+    total = category.total_lessons
+    for row in rows:
+        if cutoff and row.created_at >= cutoff[0]:
+            continue
+        try:
+            detail = json.loads(row.detail or "{}")
+        except (ValueError, TypeError):
+            continue
+        if detail.get("enrollment_id") != category.id:
+            continue
+        if row.action == "category_prior_lessons_import":
+            prior += int(detail.get("delta") or 0)
+        elif cutoff:
+            total = int(detail.get("lessons") or total)
+    return {"total": total, "prior": max(0, prior)}
 
 
 def package_display_total(db, enrollment):
     """[F003][S005] Include paper attendance only in the original imported package denominator."""
     total = float(enrollment.total_lessons or 0)
     if course_payment_state(enrollment).get("legacy_category") and enrollment.legacy_category_enrollment_id:
-        category = db.get(CategoryEnrollment, enrollment.legacy_category_enrollment_id)
-        if category is not None:
-            return float(category.total_lessons)
+        return float(legacy_package_facts(db, enrollment)["total"])
     return total
 
 
@@ -35,8 +63,9 @@ def package_money_facts(db, enrollment):
                 rows.append({"reference": f"ledger:{payment.id}", "amount": float(payment.amount),
                              "paid_at": payment_created_at_iso(payment.paid_at) or None,
                              "recorded_at": None, "payment_method": None,
-                             "status": "paid" if payment.status == "paid" else "outstanding",
-                             "receipt_id": payment.proof_receipt_id})
+                              "status": "paid" if payment.status == "paid" else "outstanding",
+                              "no_document_required": bool(payment.no_document_required),
+                              "receipt_id": payment.proof_receipt_id})
     for key, payment in payments.items():
         receipt = db.get(Receipt, payment["receipt_id"]) if payment.get("receipt_id") else None
         if receipt is not None and receipt.student_id != enrollment.student_id:

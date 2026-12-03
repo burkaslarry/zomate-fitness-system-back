@@ -39,7 +39,7 @@ import qrcode
 
 from .config import settings
 from .course_payment_state import course_payment_state, record_course_payment
-from .coach_package_facts import package_money_facts
+from .coach_package_facts import package_money_facts, legacy_package_facts
 from .database import Base, db_session, engine, get_db
 from .excel_csv_compat import (
     FUNG_PAYMENT_HEADERS,
@@ -2874,9 +2874,8 @@ def _link_reg_course_category_ledger(
         .first()
     )
     if existing:
-        existing.total_lessons = payload.total_lessons
-        _apply_category_prior_lessons(db, student, existing, prior, role)
-        _resize_category_installment_plan(db, existing.id, n_inst)
+        # [F002][S003] A renewal owns a new course; never reset the original paper ledger,
+        # refund imported attendance, or resize its historical payment plan.
         cat_enr = existing
     else:
         cat_enr = CategoryEnrollment(
@@ -3726,6 +3725,11 @@ def perform_lesson_checkin(
     db.query(Student).filter(Student.id == student.id).with_for_update().one()
     if resolved_enrollment is None or not resolved_enrollment.coach_time_confirmed or not _effective_intervals_for_enrollment_on_day(db, resolved_enrollment, now_hk().date()):
         raise HTTPException(status_code=400, detail="請先由教練確認今日排程，再簽到。")
+    # [F003][S007] Reconcile historical shell capacity before authorizing its final debit.
+    if course_payment_state(resolved_enrollment).get("legacy_category"):
+        category = db.get(CategoryEnrollment, resolved_enrollment.legacy_category_enrollment_id)
+        if category:
+            _sync_legacy_shell_total_lessons(db, resolved_enrollment, category, student)
     duo_group = duo_group_for_legacy_category(
         db, getattr(resolved_enrollment, "legacy_category_enrollment_id", None)
     )
@@ -3740,6 +3744,10 @@ def perform_lesson_checkin(
     )
     if _lesson_balance_sum(db, billing_student.id) < redeem_credits - 1e-9:
         raise HTTPException(status_code=400, detail="Student has insufficient remaining lessons.")
+    # [F003][S003] Credits bought on another package cannot fund an exhausted course PIN.
+    db.query(CourseEnrollment).filter(CourseEnrollment.id == resolved_enrollment.id).with_for_update().one()
+    if resolved_enrollment.total_lessons - course_redeemed_credits(db, resolved_enrollment) < redeem_credits - 1e-9:
+        raise HTTPException(status_code=400, detail="此 package 已完成或剩餘堂數不足，請選擇有效套票。")
 
     attended_at = datetime.utcnow()
 
@@ -7026,8 +7034,6 @@ def _legacy_shell_remaining_lessons(
     prior = _category_prior_lessons_imported(db, student.id, category.id)
     total = int(category.total_lessons or 0)
     remaining = max(0, total - prior)
-    if remaining <= 0:
-        return max(1, total) if total > 0 else 1
     return remaining
 
 
@@ -7043,7 +7049,8 @@ def _sync_legacy_shell_total_lessons(
     # [F004][S002] Ordinary registered courses also link category ledgers but retain full capacity.
     if not course_payment_state(shell).get("legacy_category"):
         return shell
-    remaining = _legacy_shell_remaining_lessons(db, category, student)
+    facts = legacy_package_facts(db, shell)
+    remaining = max(0, facts["total"] - facts["prior"])
     if int(shell.total_lessons or 0) != remaining:
         shell.total_lessons = remaining
         db.add(shell)
@@ -9663,7 +9670,7 @@ def _course_counts_notification_value(counts: dict) -> str:
 
 def _course_lesson_counts(db: Session, enr: CourseEnrollment) -> dict:
     """[F004][S002] Display paper imports plus duration-aware redemption without double debit."""
-    prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
+    prior = (legacy_package_facts(db, enr)["prior"]
              if course_payment_state(enr).get("legacy_category") else 0)
     redeemed = course_redeemed_credits(db, enr)
     return {"ok": True, "course_id": enr.id, "student_id": enr.student_id,
@@ -10664,42 +10671,12 @@ def coach_reschedule_course(
 
 def _enrollment_has_confirmed_payment(db: Session, enr: CourseEnrollment, student: Student) -> tuple[bool, str]:
     """[F003][S003] True only when a receipt (or paid renewal) exists — not merely open-package ledger."""
-    paid_rr = (
-        db.query(RenewalRecord)
-        .filter(
-            RenewalRecord.student_id == student.id,
-            RenewalRecord.receipt_id.isnot(None),
-            RenewalRecord.coach_id == enr.coach_id,
-        )
-        .order_by(RenewalRecord.created_at.desc())
-        .first()
-    )
-    if paid_rr:
+    # [F003][S003] Only this package's confirmed snapshot can establish payment status.
+    state = course_payment_state(enr)
+    if state.get("fully_paid") or (state.get("confirmed") and not enr.segment_pins_json):
         return True, "全數已付"
-    unpaid_rr = (
-        db.query(RenewalRecord)
-        .filter(
-            RenewalRecord.student_id == student.id,
-            RenewalRecord.receipt_id.is_(None),
-            RenewalRecord.amount.isnot(None),
-            RenewalRecord.amount > 0,
-        )
-        .order_by(RenewalRecord.created_at.desc())
-        .first()
-    )
-    if unpaid_rr:
+    if state.get("renewal_id") or state.get("pending_payments"):
         return False, "待補收據"
-    paid_rec = (
-        db.query(Receipt)
-        .filter(
-            Receipt.student_id == student.id,
-            Receipt.created_at >= enr.created_at,
-        )
-        .order_by(Receipt.created_at.desc())
-        .first()
-    )
-    if paid_rec:
-        return True, "全數已付"
     return False, "待付款"
 
 
@@ -10708,7 +10685,7 @@ def _coach_payment_summary(
 ) -> tuple[str, str, float | None, float | None]:
     """[F003][S003] Derive payment + installment labels for coach finance tab."""
     # [F003][S007] Paper ledger converted for scheduling was paid offline, not a new course sale.
-    if getattr(enr, "legacy_category_enrollment_id", None):
+    if course_payment_state(enr).get("legacy_category"):
         return "Paid", "全數已付", None, None
     segments = parse_segment_pins_json(enr.segment_pins_json)
     if len(segments) <= 1:
@@ -11186,7 +11163,7 @@ def coach_list_students(
             cat_id = int(legacy_enr.legacy_category_enrollment_id or 0)
             # [F003][S005] Only the imported shell owns paper usage; linked renewals start fresh.
             legacy_prior_by_course[legacy_enr.id] = (
-                prior_map.get(cat_id, 0)
+                legacy_package_facts(db, legacy_enr)["prior"]
                 if course_payment_state(legacy_enr).get("legacy_category")
                 else 0
             )
@@ -11403,7 +11380,7 @@ def coach_student_records(
                 next_reminder_lesson=_next_unpaid_installment_meta(e)[1],
                 installment_periods=_coach_installment_periods(e),
                 legacy_prior_lessons=(
-                    category_prior.get(int(e.legacy_category_enrollment_id or 0), 0)
+                    legacy_package_facts(db, e)["prior"]
                     if e.legacy_category_enrollment_id and course_payment_state(e).get("legacy_category")
                     else 0
                 ),
@@ -11413,6 +11390,8 @@ def coach_student_records(
                     else None
                 ),
                 **package_money_facts(db, e),
+                remaining_lessons=max(0, e.total_lessons - course_redeemed_credits(db, e)),
+                receipt_available=_coach_payment_summary(db, e, student)[0] == "Paid" and _enrollment_receipt_source(db, e) is not None,
             )
             for e in enrollments
         ],
@@ -11500,6 +11479,13 @@ def _book_next_lesson(db: Session, user: AppUser, enr: CourseEnrollment, payload
     """[F003][S009] Add one assigned-coach appointment without inventing a recurring series."""
     from .enrollment_schedule import confirmed_lesson_slots
     db.query(CourseEnrollment).filter(CourseEnrollment.id == enr.id).with_for_update().one()
+    # [F003][S007] Exhausted imports cannot re-enter scheduling through their old PIN shell.
+    if course_payment_state(enr).get("legacy_category"):
+        category = db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
+        if category:
+            _sync_legacy_shell_total_lessons(db, enr, category, enr.student)
+    if enr.total_lessons - course_redeemed_credits(db, enr) < payload.duration_hours - 1e-9:
+        raise HTTPException(status_code=400, detail="此 package 已完成或剩餘堂數不足，請選擇有效套票。")
     start = datetime.combine(payload.day, time(payload.start_hour, payload.start_minute))
     end = start + timedelta(hours=payload.duration_hours)
     _assert_initial_staff_booking(start, end)

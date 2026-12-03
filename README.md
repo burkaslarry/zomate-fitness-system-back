@@ -160,6 +160,16 @@ The F01-F04 verifier creates unique test data and checks:
 
 ## [F005][S003] WhatsApp templates / WhatsApp 範本
 
+### [F003][S007] Package isolation / 套票隔離
+
+Release tag: `prod/1.33` (2026-12-03). Scope: package credit isolation, historical paper attendance, coach receipt attribution and waived-proof payment display. Production data correction was applied once for the verified renewal reset; the repair script is idempotent and is not run by deployment.
+
+版本標籤：`prod/1.33`。舊套票勾選「無需上傳付款證明」後經 Admin 確認，仍屬已付款；豁免狀態獨立顯示，不能借用新套票收據。正式 PDF 只在有該套票付款來源時提供。
+
+Renewals retain the category link for classification only; they never reset the original paper total, imported attendance or installment history. Legacy shells recover pre-renewal paper facts from audit records. Check-in and next-lesson booking enforce the selected package's own remaining credits even when the account has credits from another purchase. Coach detail exposes all packages with scoped payments, remaining credits and official receipt availability.
+
+續約不重設舊套票已上堂數、不退回歷史扣堂；已完成套票不能借新套票餘額繼續簽到／排課。學生詳情保留全部歷史套票，各自列出付款及收據。
+
 Course updates / 課程更新：`app/main.py` notifies students after committed coach/branch changes, total/attended/remaining credit corrections and manual attendance date corrections. Unchanged saves do not notify. `app/whatsapp_business.py` explicitly defaults `student_course_updated` → `zomate_student_course_updated` (`zh_HK`; student_name, course_title, update_item, before_value, after_value, remarks) and `booking_cancelled` → `zomate_booking_cancelled` (`zh_HK`; student_name, course_title, lesson_datetime). Environment mappings override these defaults. Meta names must match the approved templates exactly; no historical messages are replayed.
 
 轉教練／分店、堂數及補登出席日期更正，資料提交後通知學生；無更改不重發。上述兩款範本有明確預設對應，環境設定優先；範本名稱須與 Meta 批准名稱完全一致。預約及改期維持付款範本與「已更新」時間後綴，不補發歷史通知。
