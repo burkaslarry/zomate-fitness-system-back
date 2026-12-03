@@ -1,5 +1,11 @@
 # Zomate Fitness Backend
 
+### [F008][S006] Booking remarks / 預約備註
+
+New booking endpoints accept optional `booking_remark` (max 2,000 characters), saved atomically with that single booking. `PATCH /api/coach/enrollments/{id}/sessions/{original_date}/remark` edits or clears it after validating the assigned coach and actual booking. Session rows return the note by immutable original date, so it follows rescheduling. Notes do not change attendance, credits, payment or send notifications.
+
+新增預約可填備註；教練可在每日課堂卡新增、修改或清空，已上課亦可記錄。備註跟隨該次原始預約，改期不會遺失，亦不套用到其他堂。新資料表由既有啟動建表流程建立，無歷史資料回填。
+
 ### [F007][S004] Dual workspace / 同一帳戶切換工作台
 
 `POST /api/auth/workspace` accepts `master` or `coach`. Only a master account with an explicitly verified `workspace_coach_id` can switch. Session mode is persisted server-side; coach mode uses a detached, restricted identity with the original actor ID. Account events use `zomate_fs_workspace_audit`, not student payment logs.

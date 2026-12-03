@@ -512,6 +512,7 @@ class CoachScheduleConfirm(BaseModel):
     """[F003][S001] Coach assigns 0.5–2 hour slot on a calendar day for one enrollment."""
 
     coach_id: int | None = None
+    booking_remark: str = Field(default="", max_length=2000)
     enrollment_id: int = Field(ge=1)
     day: date
     # [F003][S003] Full-day scheduling (00:00–24:00), not limited to 09–18.
@@ -751,6 +752,7 @@ class CoachBookSession(BaseModel):
     """[F003][S007] Coach books or reschedules 0.5–2h session; server rejects slot conflicts."""
 
     coach_id: int | None = None
+    booking_remark: str = Field(default="", max_length=2000)
     enrollment_id: int = Field(ge=1)
     day: date
     # [F003][S003] Full-day scheduling (00:00–24:00), not limited to 09–18.
@@ -774,6 +776,7 @@ class CoachCategoryBooking(BaseModel):
     """[F003][S007] Schedule the remaining paper lessons of one imported category ledger."""
 
     coach_id: int | None = None
+    booking_remark: str = Field(default="", max_length=2000)
     category_enrollment_id: int = Field(ge=1)
     day: date
     start_hour: int = Field(ge=0, le=23)
@@ -946,8 +949,15 @@ class CoachSessionRescheduleBody(BaseModel):
         return self
 
 
+class BookingRemarkInput(BaseModel):
+    """[F008][S006] Empty text intentionally clears a booking note."""
+    coach_id: int | None = None
+    booking_remark: str = Field(max_length=2000)
+
+
 class CoachSessionOut(BaseModel):
     branch_code: str | None = None
+    booking_remark: str = ""
     """[F008][S002] One coach session row (student + date + category)."""
 
     enrollment_id: int

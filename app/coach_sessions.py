@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from .enrollment_schedule import get_lesson_dates_for_enrollment, confirmed_lesson_slots
 from .lesson_credits import course_redeemed_credits
 from .coach_package_facts import package_display_total
-from .models import Attendance, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
+from .models import Attendance, BookingRemark, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
 from .timezone import hk_calendar_date, now_hk, utc_to_hk
 
 
@@ -117,6 +117,8 @@ def build_coach_session_rows(
     skill_ids = set(coach_skill_category_ids(db, coach_id))
     rows: list[dict] = []
     enrollment_ids = [enr.id for enr in enrollments]
+    # [F008][S006] Batch notes using original booking identity, including moved lessons.
+    remarks = {(r.enrollment_id, r.original_date): r.remark for r in db.query(BookingRemark).filter(BookingRemark.enrollment_id.in_(enrollment_ids)).all()} if enrollment_ids else {}
     overrides: dict[tuple[int, date], CourseSessionOverride] = {}
     if enrollment_ids:
         for override in (
@@ -190,6 +192,7 @@ def build_coach_session_rows(
                     "branch_code": branch.code if branch else None,
                     "remaining_lessons": remaining_lessons,
                     "original_session_date": original_date.isoformat(),
+                    "booking_remark": remarks.get((enr.id, original_date), ""),
                     "session_override": override_label,
                 }
             )

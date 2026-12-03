@@ -161,6 +161,7 @@ from .schemas import (
     LedgerAdjustInput,
     LoginInput,
     WorkspaceSwitchInput,
+    BookingRemarkInput,
     LoginSession,
     ExpenseCreate,
     MemberCreate,
@@ -11553,6 +11554,9 @@ def _book_next_lesson(db: Session, user: AppUser, enr: CourseEnrollment, payload
     row.rescheduled_start, row.rescheduled_end = start, end
     row.created_by_username = user.username
     db.add(row)
+    # [F008][S006] Persist the new note in the same booking transaction.
+    from .booking_remarks import save_booking_remark
+    save_booking_remark(db, enr.id, payload.day, payload.booking_remark, user.username)
     record_activity(db, enr.student, "coach_book_next_lesson", enr.id)
     db.commit()
     # [F005][S003] Booking notice — pass the override slot, not enrollment series start.
@@ -11576,6 +11580,7 @@ def coach_book_session(
 ) -> CourseOut:
     """[F003][S007] Coach books a pending enrollment; confirmed lessons use the one-session API."""
     confirm_payload = CoachScheduleConfirm(
+        booking_remark=payload.booking_remark,
         coach_id=payload.coach_id,
         enrollment_id=payload.enrollment_id,
         day=payload.day,
@@ -11741,6 +11746,9 @@ def coach_book_category_session(
         db.add(enr)
     db.flush()
     _set_whatsapp_reminder_opt_in(student, True)
+    # [F008][S006] Imported package's first note belongs only to its first booking.
+    from .booking_remarks import save_booking_remark
+    save_booking_remark(db, enr.id, payload.day, payload.booking_remark, user.username)
     db.add(
         AuditLog(
             action="coach_category_booking",
@@ -11837,6 +11845,9 @@ def coach_confirm_enrollment_schedule(
     enr.scheduled_end = datetime.combine(first_day, end.time())
     enr.coach_time_confirmed = True
     record_activity(db, enr.student, "coach_confirm_schedule", enr.id)
+    # [F008][S006] First booking and its note commit together.
+    from .booking_remarks import save_booking_remark
+    save_booking_remark(db, enr.id, first_day, payload.booking_remark, user.username)
     db.commit()
     # [F005][S003] First booking uses schedule wording (PIN + 上堂時間 + 教練), not payment copy.
     send_schedule_booking_whatsapp(
@@ -11905,6 +11916,27 @@ def coach_cancel_enrollment(
         "lessons_reversed": 0 if is_legacy else unused,
         "lesson_balance": bal,
     }
+
+
+@app.patch("/api/coach/enrollments/{enrollment_id}/sessions/{original_date}/remark")
+def coach_update_booking_remark(enrollment_id: int, original_date: date, payload: BookingRemarkInput,
+                               db: Session = Depends(get_db), user: AppUser = Depends(require_staff_for_coach_routes)) -> dict:
+    """[F008][S006] Assigned coach can annotate a real booking, including past/attended lessons."""
+    from .booking_remarks import save_booking_remark
+    from .enrollment_schedule import confirmed_lesson_slots
+    cid = _resolve_coach_id_param(db, user, payload.coach_id)
+    enr = db.query(CourseEnrollment).filter_by(id=enrollment_id).with_for_update().first()
+    if not enr or _is_deleted(db, "course_enrollments", enrollment_id):
+        raise HTTPException(status_code=404, detail="Enrollment not found.")
+    if enr.coach_id != cid:
+        raise HTTPException(status_code=403, detail="This class is not assigned to this coach.")
+    if not any(original == original_date for _, _, original in confirmed_lesson_slots(db, enr)):
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    row = save_booking_remark(db, enr.id, original_date, payload.booking_remark, user.username)
+    db.add(AuditLog(action="booking_remark_update", student_id=enr.student_id, course_id=enr.id,
+                    coach_id=cid, detail=json.dumps({"original_date": original_date.isoformat(), "updated_by": user.username})))
+    db.commit()
+    return {"booking_remark": row.remark}
 
 
 def _require_enrollment_session(

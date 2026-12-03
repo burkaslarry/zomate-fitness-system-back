@@ -490,6 +490,16 @@ class AppUser(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class BookingRemark(Base):
+    """[F008][S006] Per-booking note follows the immutable original date through rescheduling."""
+    __tablename__ = "zomate_fs_booking_remarks"
+    enrollment_id: Mapped[int] = mapped_column(ForeignKey("zomate_fs_course_enrollments.id"), primary_key=True)
+    original_date: Mapped[date] = mapped_column(DateColumn, primary_key=True)
+    remark: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    updated_by: Mapped[str] = mapped_column(String(120), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class WorkspaceAudit(Base):
     """[F007][S004] Account events are independent of student financial audit records."""
     __tablename__ = "zomate_fs_workspace_audit"
