@@ -227,16 +227,21 @@ def get_whatsapp_client() -> WhatsAppBusinessClient:
 def resolve_meta_template(internal_key: str) -> dict[str, Any] | None:
     """[F005][S003] Map internal template key → Meta template config via WHATSAPP_TEMPLATE_MAP JSON."""
     raw = settings.whatsapp_template_map.strip()
-    if not raw:
-        return None
+    # [F005][S003] Explicit course-event defaults; configured entries take priority.
+    defaults = {
+        "booking_cancelled": {"name": "zomate_booking_cancelled", "language": "zh_HK",
+            "body_params": ["student_name", "course_title", "lesson_datetime"]},
+        "student_course_updated": {"name": "zomate_student_course_updated", "language": "zh_HK",
+            "body_params": ["student_name", "course_title", "update_item", "before_value", "after_value", "remarks"]},
+    }
     try:
-        mapping = json.loads(raw)
+        mapping = json.loads(raw) if raw else {}
     except json.JSONDecodeError:
         log_event("[F005][S003] whatsapp_template_map_invalid_json")
         return None
     if not isinstance(mapping, dict):
         return None
-    entry = mapping.get(internal_key)
+    entry = mapping.get(internal_key, defaults.get(internal_key))
     if not isinstance(entry, dict):
         return None
     name = entry.get("name") or entry.get("meta_name")

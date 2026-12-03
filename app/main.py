@@ -9638,6 +9638,29 @@ def coach_register_course(
     return out
 
 
+def _notify_student_course_updated(db: Session, enr: CourseEnrollment, item: str,
+    before: str, after: str, remarks: str | None = None) -> None:
+    """[F005][S003] Notify a committed course change; repeated unchanged saves stay silent."""
+    if before == after:
+        return
+    context = {"student_name": enr.student.full_name, "course_title": enr.title,
+               "update_item": item, "before_value": before, "after_value": after,
+               "remarks": (remarks or "課程紀錄已更新。請核對最新課程安排。 ").strip()}
+    message = (f"【Zomate Fitness】課程資料更新通知\n學生：{context['student_name']}\n"
+               f"課程：{enr.title}\n更新項目：{item}\n更新前：{before}\n更新後：{after}\n"
+               f"備註：{context['remarks']}")
+    log_whatsapp(db, enr.student, enr.student.phone, message,
+                 template_key="student_course_updated", template_context=context)
+    db.commit()
+
+
+def _course_counts_notification_value(counts: dict) -> str:
+    """[F005][S003] Show total, attended and remaining credits together after correction."""
+    return (f"總堂數 {format_lesson_credits(counts['total_lessons'])} 堂，"
+            f"已上 {format_lesson_credits(counts['attended_lessons'])} 堂，"
+            f"剩餘 {format_lesson_credits(counts['remaining_lessons'])} 堂")
+
+
 def _course_lesson_counts(db: Session, enr: CourseEnrollment) -> dict:
     """[F004][S002] Display paper imports plus duration-aware redemption without double debit."""
     prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
@@ -9712,6 +9735,7 @@ def admin_course_lesson_counts(course_id: int, payload: "CourseLessonCountsUpdat
         raise HTTPException(status_code=404, detail="Course not found.")
     prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
              if course_payment_state(enr).get("legacy_category") else 0)
+    before_notification = _course_counts_notification_value(_course_lesson_counts(db, enr))
     # [F004][S002] A capacity correction changes balance once; imported prior stays outside the shell.
     new_total = getattr(payload, "total_lessons", None)
     if new_total is not None:
@@ -9736,6 +9760,8 @@ def admin_course_lesson_counts(course_id: int, payload: "CourseLessonCountsUpdat
                                    "reason": payload.reason}, ensure_ascii=False)))
     result = _set_course_attended_lessons(db, enr, payload.attended_lessons - prior, user, payload.reason)
     db.commit()
+    _notify_student_course_updated(db, enr, "課程堂數及出席紀錄", before_notification,
+        _course_counts_notification_value(result), payload.reason)
     return result
 
 
@@ -9767,6 +9793,8 @@ def master_course_attendance_date(course_id: int, attendance_id: int, payload: "
         detail=json.dumps({"attendance_id": row.id, "before": before.isoformat(),
             "after": payload.session_date.isoformat(), "reason": payload.reason, "edited_by": user.username}, ensure_ascii=False)))
     db.commit()
+    _notify_student_course_updated(db, enr, "出席日期", before.isoformat(),
+        payload.session_date.isoformat(), payload.reason)
     return {"ok": True}
 
 
@@ -10119,9 +10147,15 @@ def admin_assign_course_coach(
     ).first()
     if not coach:
         raise HTTPException(status_code=400, detail="Invalid coach_id.")
+    previous_coach = db.get(Coach, enr.coach_id) if enr.coach_id else None
+    before_name = previous_coach.full_name if previous_coach else "未安排"
+    changed = enr.coach_id != payload.coach_id
     enr.coach_id = payload.coach_id
     enr.coach_time_confirmed = False
     db.commit()
+    if changed:
+        _notify_student_course_updated(db, enr, "負責教練", before_name, coach.full_name,
+            "教練已更新，上課安排待教練確認。請核對最新課程安排。")
     full = (
         db.query(CourseEnrollment)
         .options(*_enrollment_load_options())
@@ -10146,8 +10180,13 @@ def admin_assign_course_branch(
     branch = db.query(Branch).filter(Branch.id == payload.branch_id).first()
     if branch is None or _is_deleted(db, "branches", branch.id) or not branch.active:
         raise HTTPException(status_code=400, detail="Invalid branch_id.")
+    previous_branch = db.get(Branch, enr.branch_id) if enr.branch_id else None
+    before_branch = previous_branch.name if previous_branch else "未安排"
+    changed = enr.branch_id != payload.branch_id
     enr.branch_id = payload.branch_id
     db.commit()
+    if changed:
+        _notify_student_course_updated(db, enr, "上課分店", before_branch, branch.name)
     full = (
         db.query(CourseEnrollment)
         .options(*_enrollment_load_options())

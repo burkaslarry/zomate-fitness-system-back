@@ -69,6 +69,8 @@ def test_quantize_helpers():
 def test_confirm_schedule_1_5h_with_3_credits_allows_first_slot(db_session, monkeypatch):
     """[F003][S003] First booking holds 1.5 堂 only — not 3×1.5=4.5 for the whole package."""
     monkeypatch.setattr(main, "now_hk", lambda: datetime(2026, 12, 2, 9, 0))
+    # [F003][S003] Reservation calculations must share the fixture's frozen date.
+    monkeypatch.setattr("app.lesson_credits.now_hk", lambda: datetime(2026, 12, 2, 9, 0))
     monkeypatch.setattr(main, "send_schedule_booking_whatsapp", lambda *a, **k: None)
     branch = Branch(name="T", code="15H", address="T", active=True)
     coach = Coach(full_name="Coach 15", phone="90003333", branch=branch, active=True)

@@ -160,6 +160,10 @@ The F01-F04 verifier creates unique test data and checks:
 
 ## [F005][S003] WhatsApp templates / WhatsApp 範本
 
+Course updates / 課程更新：`app/main.py` notifies students after committed coach/branch changes, total/attended/remaining credit corrections and manual attendance date corrections. Unchanged saves do not notify. `app/whatsapp_business.py` explicitly defaults `student_course_updated` → `zomate_student_course_updated` (`zh_HK`; student_name, course_title, update_item, before_value, after_value, remarks) and `booking_cancelled` → `zomate_booking_cancelled` (`zh_HK`; student_name, course_title, lesson_datetime). Environment mappings override these defaults. Meta names must match the approved templates exactly; no historical messages are replayed.
+
+轉教練／分店、堂數及補登出席日期更正，資料提交後通知學生；無更改不重發。上述兩款範本有明確預設對應，環境設定優先；範本名稱須與 Meta 批准名稱完全一致。預約及改期維持付款範本與「已更新」時間後綴，不補發歷史通知。
+
 Use the root README traceability matrix for this integration. The automated sender is **+852 9756 8105** (Phone Number ID `1292795760587834`, WABA `1623067752857830`). Store the System User token only in server environment variables.
 
 系統通知用 **9756 8105**；人手查詢維持 **6052 9291**。以下四款 `zh_HK` / `UTILITY` 範本於 2026-10-13 獲 Meta 批准：
