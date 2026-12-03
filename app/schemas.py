@@ -306,6 +306,14 @@ class LoginSession(BaseModel):
     access_role: str = "CLERK"
     is_master_admin: bool = False
     permissions: list[str] = Field(default_factory=list)
+    # [F007][S004] Workspace controls are advertised only for explicitly linked master accounts.
+    available_workspaces: list[str] = Field(default_factory=list)
+    workspace: str | None = None
+
+
+class WorkspaceSwitchInput(BaseModel):
+    """[F007][S004] Only two server-validated destinations are accepted."""
+    workspace: Literal["master", "coach"]
 
 
 class AccessRightsMatrixOut(BaseModel):

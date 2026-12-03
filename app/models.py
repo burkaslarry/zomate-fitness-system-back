@@ -485,6 +485,18 @@ class AppUser(Base):
     coach_id: Mapped[int | None] = mapped_column(ForeignKey("zomate_fs_coaches.id"), nullable=True, unique=True)
     #: When set, replaces role-default Access Rights (list of feature keys).
     custom_permissions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [F007][S004] Explicit, verified coach identity for a dual-workspace master account.
+    workspace_coach_id: Mapped[int | None] = mapped_column(ForeignKey("zomate_fs_coaches.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class WorkspaceAudit(Base):
+    """[F007][S004] Account events are independent of student financial audit records."""
+    __tablename__ = "zomate_fs_workspace_audit"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("zomate_fs_users.id"), nullable=False)
+    action: Mapped[str] = mapped_column(String(48), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -493,6 +505,8 @@ class AuthSession(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     token: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    # [F007][S004] Server-owned mode; never accept a client-supplied effective role.
+    workspace: Mapped[str | None] = mapped_column(String(16), nullable=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("zomate_fs_users.id"), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

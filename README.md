@@ -1,5 +1,13 @@
 # Zomate Fitness Backend
 
+### [F007][S004] Dual workspace / 同一帳戶切換工作台
+
+`POST /api/auth/workspace` accepts `master` or `coach`. Only a master account with an explicitly verified `workspace_coach_id` can switch. Session mode is persisted server-side; coach mode uses a detached, restricted identity with the original actor ID. Account events use `zomate_fs_workspace_audit`, not student payment logs.
+
+Quick start: deploy the additive schema first, verify Zoe's coach ID, preview `scripts/link_master_workspaces.py --zoe-coach-id ID`, then use `--apply` only after review. This retains funglo's password/profile, disables the old masterfung login without deleting history, and requires fresh login for affected accounts.
+
+快速開始：先部署新增欄位，核對 Zoe 教練 ID，預覽上述指令後才加入 `--apply`。Fung 使用 `funglo` 原有密碼；舊 `masterfung` 停用但保留歷史。教練模式只可存取本人資料，普通教練不可自行提升 Master 權限。
+
 `[F008][S005]` Session lesson_no stays tied to original booking order across date filters and rescheduling. Original imported packages include paper lessons before the scheduled series, so the last lesson remains 10/10.
 課堂次序按原有排程順序，切換日期及改期後維持不變；舊 package 計入匯入前堂次，最後一堂顯示 10/10。
 

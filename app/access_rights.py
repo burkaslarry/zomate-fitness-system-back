@@ -140,6 +140,9 @@ ACCESS_FEATURES: list[dict] = [
 def normalize_access_role(raw_role: str | None, username: str | None = None) -> AccessRole:
     """Map DB role + master username list to access role."""
     uname = (username or "").strip().lower()
+    # [F007][S004] A server-scoped coach session cannot inherit master rights from its login name.
+    if (raw_role or "").strip().upper() == "COACH":
+        return "COACH"
     if uname in MASTER_ADMIN_USERNAMES:
         return "MASTER_ADMIN"
     r = (raw_role or "").strip().upper()

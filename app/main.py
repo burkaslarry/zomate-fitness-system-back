@@ -72,6 +72,7 @@ from .models import (
     Attendance,
     AuditLog,
     AuthSession,
+    WorkspaceAudit,
     Branch,
     CategoryEnrollment,
     CheckinLog,
@@ -159,6 +160,7 @@ from .schemas import (
     ManualLessonRedeemInput,
     LedgerAdjustInput,
     LoginInput,
+    WorkspaceSwitchInput,
     LoginSession,
     ExpenseCreate,
     MemberCreate,
@@ -915,12 +917,7 @@ def _seed_default_users(db: Session) -> None:
     for username, password, role in users:
         row = db.query(AppUser).filter(AppUser.username == username).first()
         if row:
-            row.role = role
-            row.is_active = True
-            if username in MASTER_ADMIN_USERNAMES:
-                salt, pwd = _make_password_record(password)
-                row.password_salt = salt
-                row.password_hash = pwd
+            # [F007][S004] Startup seeding must not reactivate an archived login or reset existing credentials.
             continue
         salt, pwd = _make_password_record(password)
         db.add(AppUser(username=username, role=role, password_salt=salt, password_hash=pwd))
@@ -958,7 +955,25 @@ def get_current_user(
         db.delete(auth_session)
         db.commit()
         raise HTTPException(status_code=401, detail="Session expired.")
-    return user
+    return _workspace_user(db, user, auth_session)
+
+
+def _workspace_user(db: Session, user: AppUser, session: AuthSession) -> AppUser:
+    """[F007][S004] Project a detached identity: keep actor ID, narrow coach privileges, never mutate stored roles."""
+    linked = user.workspace_coach_id
+    eligible = is_master_admin(user.username, user.role) and linked is not None
+    if eligible:
+        eligible = db.query(Coach.id).filter(Coach.id == linked, Coach.active.is_(True)).first() is not None and not _is_deleted(db, "coaches", linked)
+    effective = AppUser(**{column.name: getattr(user, column.name) for column in AppUser.__table__.columns})
+    effective._available_workspaces = ["master", "coach"] if eligible else []
+    effective._workspace = (session.workspace or "master") if eligible else None
+    if session.workspace == "coach":
+        if not eligible:
+            raise HTTPException(status_code=403, detail="Coach workspace is no longer available.")
+        effective.role = "COACH"
+        effective.coach_id = linked
+        effective.custom_permissions = None
+    return effective
 
 
 def _alnum_slug(value: str) -> str:
@@ -1019,7 +1034,9 @@ def _sync_coach_login(
         salt, ph = _make_password_record(pwd)
         user.password_salt = salt
         user.password_hash = ph
-    user.role = "COACH"
+    # [F007][S004] Editing the linked coach must not demote a merged master account.
+    if user.workspace_coach_id is None:
+        user.role = "COACH"
     user.coach_id = coach.id
     user.is_active = bool(coach.active)
 
@@ -1044,6 +1061,8 @@ def _login_session_payload(user: AppUser, token: str) -> LoginSession:
         role=_login_role_for_response(user),
         access_role=access_role,
         is_master_admin=is_master_admin(user.username, user.role),
+        available_workspaces=getattr(user, "_available_workspaces", []),
+        workspace=getattr(user, "_workspace", None),
         permissions=perms,
     )
 
@@ -1074,6 +1093,9 @@ def _coach_user_may_access_coach_row(db: Session, user: AppUser, coach: Coach | 
         return True
     if not coach:
         return False
+    # [F007][S004] An explicit profile binding is authoritative, including merged logins.
+    if user.coach_id is not None:
+        return user.coach_id == coach.id
     us = _alnum_slug(user.username)
     fs = _alnum_slug(coach.full_name)
     if not us or not fs:
@@ -3924,6 +3946,9 @@ def _migrate_user_custom_permissions(db: Session) -> None:
     """[F007][S003] Per-user Access Rights overrides (JSON feature keys)."""
     try:
         db.execute(text("ALTER TABLE zomate_fs_users ADD COLUMN IF NOT EXISTS custom_permissions JSONB NULL"))
+        # [F007][S004] Additive schema only; identity linking requires an explicit audited migration.
+        db.execute(text("ALTER TABLE zomate_fs_users ADD COLUMN IF NOT EXISTS workspace_coach_id INTEGER REFERENCES zomate_fs_coaches(id)"))
+        db.execute(text("ALTER TABLE zomate_fs_auth_sessions ADD COLUMN IF NOT EXISTS workspace VARCHAR(16) NULL"))
         db.commit()
     except Exception:
         db.rollback()
@@ -5477,15 +5502,14 @@ def auth_login(payload: LoginInput, db: Session = Depends(get_db)) -> LoginSessi
     if not _verify_password(payload.password, user.password_salt, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     token = _new_session_token()
-    db.add(
-        AuthSession(
-            token=token,
-            user_id=user.id,
-            expires_at=datetime.utcnow() + timedelta(hours=12),
-        )
+    auth_session = AuthSession(
+        token=token,
+        user_id=user.id,
+        expires_at=datetime.utcnow() + timedelta(hours=12),
     )
+    db.add(auth_session)
     db.commit()
-    return _login_session_payload(user, token)
+    return _login_session_payload(_workspace_user(db, user, auth_session), token)
 
 
 @app.get("/api/auth/me", response_model=LoginSession)
@@ -5513,7 +5537,23 @@ def auth_me(
         db.delete(auth_session)
         db.commit()
         raise HTTPException(status_code=401, detail="Session expired.")
-    return _login_session_payload(user, token)
+    return _login_session_payload(_workspace_user(db, user, auth_session), token)
+
+
+@app.post("/api/auth/workspace", response_model=LoginSession)
+def auth_switch_workspace(payload: WorkspaceSwitchInput, Authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> LoginSession:
+    """[F007][S004] Authorize against the real account; retain login/actor and audit every mode switch."""
+    get_current_user(Authorization=Authorization, db=db)
+    token = _parse_auth_header(Authorization)
+    session = db.query(AuthSession).filter(AuthSession.token == token).one()
+    user = db.query(AppUser).filter(AppUser.id == session.user_id).one()
+    effective = _workspace_user(db, user, session)
+    if payload.workspace not in effective._available_workspaces:
+        raise HTTPException(status_code=403, detail="This account has no linked workspace.")
+    session.workspace = payload.workspace
+    db.add(WorkspaceAudit(user_id=user.id, action="workspace_switch", detail=json.dumps({"username": user.username, "workspace": payload.workspace})))
+    db.commit()
+    return _login_session_payload(_workspace_user(db, user, session), token)
 
 
 def _system_user_out(user: AppUser) -> SystemUserOut:
