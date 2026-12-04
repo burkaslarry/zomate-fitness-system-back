@@ -60,7 +60,8 @@ def test_manual_attendance_date_change_has_correct_dates(db_session, monkeypatch
     from datetime import timedelta
 
     student, course, _, user = _seed(db_session)
-    before = main.now_hk().date() - timedelta(days=50)
+    # [F003][S005] Anchor to seeded attendance so the target never collides as today's date changes.
+    before = course.scheduled_start.date() - timedelta(days=2)
     after = before + timedelta(days=1)
     row = Attendance(student_id=student.id, course_id=course.id,
         session_calendar_date=before, remarks="admin_course_count_adjustment")

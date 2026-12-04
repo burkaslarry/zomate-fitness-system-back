@@ -13,6 +13,7 @@ from .models import CourseEnrollment, CourseSessionOverride
 from sqlalchemy.orm import Session
 from .schemas import CourseEnrollmentOut, CourseOut, InstallmentSegmentPinOut
 from .timezone import HK
+from .student_names import coach_student_name
 
 
 def parse_lesson_weekdays_str(raw: str | None) -> list[int]:
@@ -135,7 +136,7 @@ def enrollment_to_out(enr: CourseEnrollment) -> CourseOut:
     enrollments = [
         CourseEnrollmentOut(
             student_id=st.id,
-            student_name=st.full_name,
+            student_name=coach_student_name(st),
             student_phone=st.phone,
             checkin_pin=enr.checkin_pin,
             installment_segments=segs,

@@ -4469,12 +4469,18 @@ def _resolve_coach_id_from_registration(
     return None
 
 
+from .student_names import coach_student_name
+
+
 def _create_member_impl(
     db: Session,
     payload: MemberCreate,
     medical_file: UploadFile | None = None,
 ) -> Student:
     """[F001][S002] Persist new student with PAR-Q, optional medical file, signature, coach enrollment."""
+    # [F001][S001] New members must supply the English name; historical students remain valid.
+    if not (payload.nickname or "").strip():
+        raise HTTPException(status_code=422, detail="請填寫英文名。")
     hkid = normalize_hkid(payload.hkid)
     phone_raw = normalize_hk_phone_local_eight(payload.phone.strip())
     if not phone_raw:
@@ -10616,7 +10622,7 @@ def coach_attendance_ledger(
     package_rows = [
         CoachAttendanceLedgerPackageOut(
             enrollment_id=enr.id,
-            student_name=enr.student.full_name if enr.student else "",
+            student_name=coach_student_name(enr.student) if enr.student else "",
             course_title=enr.title,
             branch_name=enr.branch.name if enr.branch else None,
             total_lessons=int(enr.total_lessons or 0),
@@ -10904,7 +10910,7 @@ def coach_student_payments(
         out.append(
             CoachStudentPaymentOut(
                 student_id=student.id,
-                student_name=student.full_name,
+                student_name=coach_student_name(student),
                 student_phone=student.phone,
                 course_id=enr.id,
                 course_title=enr.title,
@@ -10953,7 +10959,7 @@ def coach_student_payments(
             out.append(
                 CoachStudentPaymentOut(
                     student_id=student.id,
-                    student_name=student.full_name,
+                    student_name=coach_student_name(student),
                     student_phone=student.phone,
                     course_id=0,
                     course_title=(
@@ -10999,7 +11005,7 @@ def coach_student_payments(
         out.append(
             CoachStudentPaymentOut(
                 student_id=student.id,
-                student_name=student.full_name,
+                student_name=coach_student_name(student),
                 student_phone=student.phone,
                 course_id=0,
                 course_title=f"{rr.lessons} 堂 · 缺收據",
@@ -11249,7 +11255,7 @@ def coach_list_students(
             bal, avail, durations = _student_lesson_credit_meta(db, st.id)
             by_student[st.id] = CoachStudentBriefOut(
                 student_id=st.id,
-                full_name=st.full_name,
+                full_name=coach_student_name(st),
                 phone=st.phone,
                 lesson_balance=bal,
                 lesson_credits_available=avail,
@@ -11278,7 +11284,7 @@ def coach_list_students(
         bal, avail, durations = _student_lesson_credit_meta(db, st.id)
         by_student[st.id] = CoachStudentBriefOut(
             student_id=st.id,
-            full_name=st.full_name,
+            full_name=coach_student_name(st),
             phone=st.phone,
             lesson_balance=bal,
             lesson_credits_available=avail,
@@ -11398,7 +11404,7 @@ def coach_student_records(
     bal, avail, durations = _student_lesson_credit_meta(db, student.id)
     return CoachStudentRecordOut(
         student_id=student.id,
-        full_name=student.full_name,
+        full_name=coach_student_name(student),
         phone=student.phone,
         lesson_balance=bal,
         lesson_credits_available=avail,

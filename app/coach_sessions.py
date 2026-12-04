@@ -15,6 +15,7 @@ from .lesson_credits import course_redeemed_credits
 from .coach_package_facts import package_display_total
 from .models import Attendance, BookingRemark, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
 from .timezone import hk_calendar_date, now_hk, utc_to_hk
+from .student_names import coach_student_name
 
 
 def coach_skill_category_ids(db: Session, coach_id: int) -> list[int]:
@@ -167,7 +168,7 @@ def build_coach_session_rows(
                 {
                     "enrollment_id": enr.id,
                     "student_id": student.id,
-                    "student_name": student.full_name,
+                    "student_name": coach_student_name(student),
                     "student_phone": student.phone,
                     "coach_id": coach.id if coach else coach_id,
                     "coach_name": coach.full_name if coach else "",
