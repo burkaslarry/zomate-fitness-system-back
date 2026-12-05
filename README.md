@@ -1,10 +1,15 @@
 # Zomate Fitness Backend
 
+### [F003][S009] Coach single-session cancellation / 教練取消今堂
+
+Assigned coaches can cancel an unsigned single lesson at least one minute before its start (Hong Kong time). Exactly one minute is accepted; less than one minute and started lessons are rejected. Ownership, attendance locks, other lesson dates, PIN and payment records are preserved. Rescheduling and staff 24-hour notice policies are unchanged.
+所屬教練可於開課前最少 1 分鐘取消未簽到的單堂；剛好 1 分鐘可取消，不足 1 分鐘或已開始則拒絕。保留權限及簽到鎖定、其他課堂、PIN 和付款紀錄；改期及職員 24 小時規則不變。
+
 ### [F001][S001] English name / 英文名
 
-New member registration requires a nonblank English name in the existing `nickname` field. Coach roster, student detail and lesson projections show the English name followed by the parenthesized full name (alan chan + chan tai man → Alan Chan (Chan Tai Man)), without rewriting stored legal names. Historical students without it keep their full name.
+New member registration accepts an optional English name in the existing `nickname` field. Coach roster, student detail and lesson projections show the English name followed by the parenthesized full name (alan chan + chan tai man → Alan Chan (Chan Tai Man)), without rewriting stored legal names. Blank or omitted English names show the full name alone.
 
-新入會必填英文名，沿用 `nickname` 欄位；教練學生列表、詳情及課堂顯示英文名（全名），例如 Alan Chan (Chan Tai Man)。原有法定姓名不變，舊生未填則沿用全名。
+新入會英文名為選填，沿用 `nickname` 欄位；有填時教練學生列表、詳情及課堂顯示英文名（全名），例如 Alan Chan (Chan Tai Man)。原有法定姓名不變，留空則沿用全名。
 
 ### [F008][S006] Booking remarks / 預約備註
 
