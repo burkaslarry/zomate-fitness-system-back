@@ -4481,9 +4481,6 @@ def _create_member_impl(
     medical_file: UploadFile | None = None,
 ) -> Student:
     """[F001][S002] Persist new student with PAR-Q, optional medical file, signature, coach enrollment."""
-    # [F001][S001] New members must supply the English name; historical students remain valid.
-    if not (payload.nickname or "").strip():
-        raise HTTPException(status_code=422, detail="請填寫英文名。")
     hkid = normalize_hkid(payload.hkid)
     phone_raw = normalize_hk_phone_local_eight(payload.phone.strip())
     if not phone_raw:

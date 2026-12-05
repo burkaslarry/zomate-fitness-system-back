@@ -7,9 +7,9 @@ Assigned coaches can cancel an unsigned single lesson at least one minute before
 
 ### [F001][S001] English name / 英文名
 
-New member registration requires a nonblank English name in the existing `nickname` field. Coach roster, student detail and lesson projections show the English name followed by the parenthesized full name (alan chan + chan tai man → Alan Chan (Chan Tai Man)), without rewriting stored legal names. Historical students without it keep their full name.
+New member registration accepts an optional English name in the existing `nickname` field. Coach roster, student detail and lesson projections show the English name followed by the parenthesized full name (alan chan + chan tai man → Alan Chan (Chan Tai Man)), without rewriting stored legal names. Blank or omitted English names show the full name alone.
 
-新入會必填英文名，沿用 `nickname` 欄位；教練學生列表、詳情及課堂顯示英文名（全名），例如 Alan Chan (Chan Tai Man)。原有法定姓名不變，舊生未填則沿用全名。
+新入會英文名為選填，沿用 `nickname` 欄位；有填時教練學生列表、詳情及課堂顯示英文名（全名），例如 Alan Chan (Chan Tai Man)。原有法定姓名不變，留空則沿用全名。
 
 ### [F008][S006] Booking remarks / 預約備註
 

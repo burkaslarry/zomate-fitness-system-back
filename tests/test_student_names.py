@@ -1,9 +1,8 @@
 """[F001][S001] Coach names preserve identity and handle legacy rows."""
 from types import SimpleNamespace
 import pytest
-from fastapi import HTTPException
 from app.student_names import coach_student_name
-from app import main
+from app.schemas import MemberCreate
 
 
 @pytest.mark.parametrize("english,full,expected", [
@@ -21,8 +20,8 @@ def test_coach_name(english, full, expected):
     assert student.full_name == full
 
 
-def test_new_registration_rejects_blank_english_name():
-    """[F001][S001] Server rejects blank names before any persistence or notifications."""
-    with pytest.raises(HTTPException) as exc:
-        main._create_member_impl(None, SimpleNamespace(nickname="  "))
-    assert exc.value.status_code == 422
+@pytest.mark.parametrize("nickname", [None, "", "  ", "Alan"])
+def test_registration_english_name_is_optional(nickname):
+    """[F001][S001] The API accepts omitted or blank optional English names."""
+    from pydantic import TypeAdapter
+    assert TypeAdapter(MemberCreate.model_fields["nickname"].annotation).validate_python(nickname) == nickname
