@@ -1194,13 +1194,16 @@ def _assert_initial_staff_booking(start: datetime, end: datetime) -> None:
         raise HTTPException(status_code=400, detail="不能安排已完結的課堂，請選今日未完結或未來時段。")
 
 
-def _assert_change_notice(start: datetime, *, actor_role: str | None = None) -> None:
+def _assert_change_notice(start: datetime, *, actor_role: str | None = None, cancellation: bool = False) -> None:
     """[F003][S004]
-    Coach may reschedule/cancel until lesson start; once started, locked.
+    Coach may cancel at least one minute before start; rescheduling stays before start.
     Admin/Clerk (and other staff) still need 24h notice.
     """
     now = _session_policy_now()
     if (actor_role or "").upper() == "COACH":
+        # [F003][S009] Single-session cancellation accepts exactly one minute of notice.
+        if cancellation and start < now + timedelta(minutes=1):
+            raise HTTPException(status_code=400, detail="取消今堂須最少於課堂開始前 1 分鐘處理。")
         if start <= now:
             raise HTTPException(
                 status_code=400,
@@ -12063,7 +12066,7 @@ def coach_cancel_one_session(
     cid, enr, override, current_start, _current_end = _require_enrollment_session(
         db, user, enrollment_id, original_date, payload.coach_id
     )
-    _assert_change_notice(current_start, actor_role=user.role)
+    _assert_change_notice(current_start, actor_role=user.role, cancellation=True)
     row = override or CourseSessionOverride(enrollment_id=enrollment_id, original_date=original_date)
     row.action = "cancelled"
     row.rescheduled_start = None
