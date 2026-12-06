@@ -2915,7 +2915,7 @@ def _link_reg_course_category_ledger(
         db.add(cat_enr)
         db.flush()
         _installment_plan_seed_rows(db, cat_enr.id, n_inst)
-        _apply_category_prior_lessons(db, student, cat_enr, prior, role)
+        _apply_category_prior_lessons(db, student, cat_enr, prior, role, debit=False)
     ensure_duo_partner_bound(
         db,
         primary_student=student,
@@ -7670,20 +7670,19 @@ def _category_prior_totals_for_students(
 
 
 def _apply_category_prior_lessons(
-    db: Session, student: Student, enrollment: CategoryEnrollment, prior: int, role: str
+    db: Session, student: Student, enrollment: CategoryEnrollment, prior: int, role: str,
+    *, debit: bool = True,
 ) -> None:
     """[F002][S003] Deduct imported「以上堂數」once; re-saves only apply the difference."""
     diff = int(prior) - _category_prior_lessons_imported(db, student.id, enrollment.id)
     if diff == 0:
         return
-    apply_lesson_ledger_delta(
-        db,
-        student,
-        -diff,
-        "admin_category_prior_lessons_import",
-        enrollment_id=enrollment.id,
-        created_by_role=role,
-    )
+    # [F002][S003] Reg-course already debited the same paper attendance; mirror facts only.
+    if debit:
+        apply_lesson_ledger_delta(
+            db, student, -diff, "admin_category_prior_lessons_import",
+            enrollment_id=enrollment.id, created_by_role=role,
+        )
     db.add(
         AuditLog(
             action="category_prior_lessons_import",
@@ -12194,8 +12193,11 @@ def coach_list_personal_blocks(
     user: AppUser = Depends(require_staff_for_coach_routes),
 ) -> list[CoachPersonalBlockOut]:
     """[F003][S003] List coach private calendar marks（其他事項）."""
-    cid = _resolve_coach_id_param(db, user, coach_id)
-    q = db.query(CoachPersonalBlock).filter(CoachPersonalBlock.coach_id == cid)
+    # [F003][S003] Staff may inspect all busy periods; coach access remains owner-scoped.
+    cid = _resolve_coach_id_param(db, user, coach_id) if coach_id is not None or user.role == "COACH" else None
+    q = db.query(CoachPersonalBlock)
+    if cid is not None:
+        q = q.filter(CoachPersonalBlock.coach_id == cid)
     if day is not None:
         start = datetime.combine(day, time(0, 0))
         end = datetime.combine(day, time(23, 59, 59))
@@ -12206,7 +12208,12 @@ def coach_list_personal_blocks(
         if to_date is not None:
             q = q.filter(CoachPersonalBlock.start_at <= datetime.combine(to_date, time(23, 59, 59)))
     rows = q.order_by(CoachPersonalBlock.start_at.asc()).all()
-    return [_personal_block_out(r) for r in rows]
+    # [F003][S003] Redact at the API boundary, not merely in the staff UI.
+    result = [_personal_block_out(r) for r in rows]
+    if user.role != "COACH":
+        for block in result:
+            block.notes = None
+    return result
 
 
 @app.post("/api/coach/personal-blocks", response_model=CoachPersonalBlockOut)

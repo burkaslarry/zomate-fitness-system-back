@@ -581,6 +581,21 @@ def build_payment_records(
             if plan.status != "active":
                 continue
             for pay in sorted(plan.payments or [], key=lambda p: p.installment_no):
+                # [F004][S002] A paid course renewal already represents this mirrored payment.
+                # Never merge by student alone: later installments and other packages remain visible.
+                if course is not None:
+                    from .course_payment_state import course_payment_state
+
+                    state = course_payment_state(course)
+                    renewal_row = next((r for r in rows if r["record_type"] == "renewal"
+                                        and r.get("course_enrollment_id") == course.id), None)
+                    payments = state.get("payments") or {}
+                    if renewal_row and renewal_row["status"] == "paid" and (
+                        ("full" in payments and pay.installment_no == 1)
+                        or (f"installment:{pay.installment_no}" in payments
+                            and renewal_row.get("installment_no") == pay.installment_no)
+                    ):
+                        continue
                 # [F004][S002] Pending status and proof links share the confirmation ownership rules.
                 proof = proof_receipt_map.get(pay.proof_receipt_id) if pay.proof_receipt_id else None
                 if proof is not None and proof.student_id != st.id:

@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F004][S002]` Confirmed renewal payments hide matching category first-period mirrors, not unrelated purchases. `[F002][S003]` Course prior attendance is debited once; category synchronization only records its paper count. `[F003][S003]` Staff may list all coach busy blocks, with private notes redacted by the API; owners retain their notes.
+已確認購買紀錄不重複顯示同一課程首期鏡像；開課已上堂數只扣一次，種類同步只保存紀錄。職員可查看所有教練私人事項時段，但 API 不傳回私人備註。
+
 `[F004][S001]` Quick start: authenticated `GET /api/admin/summary` includes `payment_summary` for Hong Kong daily/monthly confirmed funds and all pending amounts. Course payment snapshots and category installments are deduplicated; proof upload alone is excluded. Unknown amounts and undated historical confirmations have separate counts.
 快速開始：登入後呼叫摘要接口，`payment_summary` 提供香港時間每日／每月已確認金額及所有待確認總額；課程及種類分期去重，單純收據上傳不算確認；缺金額及歷史確認日期另列筆數。
 
