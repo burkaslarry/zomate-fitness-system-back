@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F004][S001]` Quick start: authenticated `GET /api/admin/summary` includes `payment_summary` for Hong Kong daily/monthly confirmed funds and all pending amounts. Course payment snapshots and category installments are deduplicated; proof upload alone is excluded. Unknown amounts and undated historical confirmations have separate counts.
+快速開始：登入後呼叫摘要接口，`payment_summary` 提供香港時間每日／每月已確認金額及所有待確認總額；課程及種類分期去重，單純收據上傳不算確認；缺金額及歷史確認日期另列筆數。
+
 ### [F005][S003] WhatsApp package counts / WhatsApp 按 package 堂數
 
 Payment and booking notifications use the selected package's attendance and balance. Imported prior attendance belongs only to the original legacy shell; a fresh 10-lesson renewal starts at attended 0 / remaining 10 even when linked to the same ledger. Existing message templates are unchanged.

@@ -6985,6 +6985,9 @@ def admin_summary(db: Session = Depends(get_db), user: AppUser = Depends(require
     missing_receipt_registrations = count_missing_receipt_renewals(db)
     # [F004][S001] Match the actionable payment queue, including full payments and waived proofs.
     pending_payment_confirmations = len(build_payment_records(db, status="pending_confirmation", file_url_fn=_file_url))
+    # [F004][S001] Money totals require explicit confirmation, independently of receipt status.
+    from .payment_summary import build_payment_summary
+    payment_summary = build_payment_summary(db, hk_calendar_date())
     return {
         "total_students": total_students,
         "active_students": active_students,
@@ -7007,6 +7010,7 @@ def admin_summary(db: Session = Depends(get_db), user: AppUser = Depends(require
         "medical_clearance_pending": medical_clearance_pending,
         "missing_receipt_registrations": missing_receipt_registrations,
         "pending_payment_confirmations": pending_payment_confirmations,
+        "payment_summary": payment_summary,
     }
 
 
