@@ -377,7 +377,10 @@ def category_prior_lessons_imported(db: Session, student_id: int, category_enrol
 
 def legacy_prior_for_course(db: Session, student_id: int, enr: CourseEnrollment | None) -> int:
     """[F002][S003][F005][S003] Legacy package shell → category enrollment with paper 已上."""
-    if enr is None:
+    from .course_payment_state import course_payment_state
+
+    # [F005][S003] A renewal can share the ledger link without owning its imported attendance.
+    if enr is None or not course_payment_state(enr).get("legacy_category"):
         return 0
     cat_id = getattr(enr, "legacy_category_enrollment_id", None)
     if not cat_id:

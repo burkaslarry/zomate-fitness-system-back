@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+### [F005][S003] WhatsApp package counts / WhatsApp 按 package 堂數
+
+Payment and booking notifications use the selected package's attendance and balance. Imported prior attendance belongs only to the original legacy shell; a fresh 10-lesson renewal starts at attended 0 / remaining 10 even when linked to the same ledger. Existing message templates are unchanged.
+付款及排堂通知只計所選 package；舊帳已上堂數只屬原有舊 package，新續會 10 堂顯示已上 0／餘下 10。沿用現有 message template。
+
 ### [F003][S009] Coach single-session cancellation / 教練取消今堂
 
 Assigned coaches can cancel an unsigned single lesson at least one minute before its start (Hong Kong time). Exactly one minute is accepted; less than one minute and started lessons are rejected. Ownership, attendance locks, other lesson dates, PIN and payment records are preserved. Rescheduling and staff 24-hour notice policies are unchanged.
