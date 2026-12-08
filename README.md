@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F002][S003]` Course installment amounts accept finite non-negative values, including zero; their positive sum must match the supplied course total. Two-period packages use the existing installment/PIN flow.
+課程分期接受 $0，拒絕負數或無效金額；各期正數總和須符合課程總額。兩期沿用現有分期及 PIN 流程。
+
 `[F004][S002]` Confirmed renewal payments hide matching category first-period mirrors, not unrelated purchases. `[F002][S003]` Course prior attendance is debited once; category synchronization only records its paper count. `[F003][S003]` Staff may list all coach busy blocks, with private notes redacted by the API; owners retain their notes.
 已確認購買紀錄不重複顯示同一課程首期鏡像；開課已上堂數只扣一次，種類同步只保存紀錄。職員可查看所有教練私人事項時段，但 API 不傳回私人備註。
 

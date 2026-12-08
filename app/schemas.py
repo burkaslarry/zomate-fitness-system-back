@@ -7,6 +7,7 @@ Logic: Pydantic request and response models for HTTP routes.
 from datetime import date, datetime
 
 import re
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -456,7 +457,7 @@ class CourseCreate(BaseModel):
     total_lessons: int = Field(default=10, ge=1, le=999)
     # [F002][S003] Lessons already taken before this package was entered into the system.
     lessons_already_taken: int = Field(default=0, ge=0, le=998)
-    # >1 → one PIN per installment tranche (3 or 5 periods in the UI).
+    # [F002][S003] >1 → one PIN per installment tranche (2, 3 or 5 periods in the UI).
     total_installments: int = Field(default=1, ge=1, le=5)
     # Optional HKD split per installment (length must match total_installments when set).
     installment_amounts: list[float] | None = None
@@ -491,6 +492,7 @@ class CourseCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_installments_vs_lessons(self) -> "CourseCreate":
+        """[F002][S003] Accept zero installments while enforcing finite amounts and the agreed total."""
         if self.total_installments > self.total_lessons:
             raise ValueError("total_installments cannot exceed total_lessons.")
         if self.lessons_already_taken > self.total_lessons:
@@ -498,8 +500,13 @@ class CourseCreate(BaseModel):
         if self.installment_amounts is not None:
             if len(self.installment_amounts) != self.total_installments:
                 raise ValueError("installment_amounts length must match total_installments.")
-            if any(a <= 0 for a in self.installment_amounts):
-                raise ValueError("installment_amounts must be positive.")
+            if any(not math.isfinite(a) or a < 0 for a in self.installment_amounts):
+                raise ValueError("installment_amounts must be finite and non-negative.")
+            total = math.fsum(self.installment_amounts)
+            if total <= 0:
+                raise ValueError("installment_amounts total must be positive.")
+            if self.payment_total_amount is not None and abs(total - self.payment_total_amount) >= 0.01:
+                raise ValueError("installment_amounts must add up to payment_total_amount.")
         return self
 
 
