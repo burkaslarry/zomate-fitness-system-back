@@ -96,6 +96,7 @@ from .models import (
     WhatsAppMessageTemplate,
 )
 from .schemas import (
+    MasterSessionCheckinInput,
     BranchCreate,
     BranchUpdate,
     BranchOut,
@@ -3745,6 +3746,7 @@ def perform_lesson_checkin(
     resolved_enrollment: CourseEnrollment | None = None,
     notified_coach: Coach | None = None,
     pin_resolution: str = "unknown",
+    master_actor: AppUser | None = None,
 ) -> tuple[dict, dict]:
     """[F003][S003] Persist successful check-in before notifying the student and course coach."""
     # [F003][S002] Serialize check-ins and revalidate schedule; direct/FaceID paths cannot bypass it.
@@ -3803,7 +3805,7 @@ def perform_lesson_checkin(
         billing_student,
         -redeem_credits,
         "checkin_redeem",
-        created_by_role="student",
+        created_by_role=master_actor.role.lower() if master_actor else "student",
     )
     checkin_log = CheckinLog(student_id=student.id, channel=channel, remarks=remarks)
     db.add(checkin_log)
@@ -3834,10 +3836,13 @@ def perform_lesson_checkin(
                     course_id=resolved_enrollment.id,
                     attended_at=attended_at,
                     session_calendar_date=session_day,
+                    remarks=remarks if master_actor else None,
                 )
             )
 
     detail_obj: dict = {
+        "actor_username": master_actor.username if master_actor else None,
+        "actor_role": master_actor.role if master_actor else None,
         "channel": channel,
         "pin_resolution": pin_resolution,
         "lesson_balance_after": bal_after,
@@ -5821,6 +5826,40 @@ async def checkin(payload: CheckinInput) -> dict:
             notified_coach=coach,
             pin_resolution=pin_kind,
         )
+    await manager.broadcast_json(event_payload)
+    return result
+
+
+@app.post("/api/admin/sessions/{enrollment_id}/master-checkin")
+async def master_session_checkin(
+    enrollment_id: int,
+    payload: MasterSessionCheckinInput,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_master_admin),
+) -> dict:
+    """[F003][S010]
+    Feature: Attendance & Today-Only QR Check-in
+    Step: Master proxy check-in for a same-day confirmed appointment
+    Logic: Skip the student PIN; retain schedule, credit and duplicate guards and audit the Master.
+    """
+    if payload.session_date != now_hk().date():
+        raise HTTPException(status_code=400, detail="只可代簽到香港今日的預約。")
+    enrollment = db.query(CourseEnrollment).filter(
+        CourseEnrollment.id == enrollment_id,
+        ~CourseEnrollment.id.in_(_deleted_course_enrollment_ids()),
+    ).first()
+    if enrollment is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    student = db.get(Student, enrollment.student_id)
+    if student is None or _is_deleted(db, "students", student.id):
+        raise HTTPException(status_code=404, detail="Student not found.")
+    result, event_payload = perform_lesson_checkin(
+        db, student, channel="master_proxy_checkin",
+        remarks=f"Master 代簽到：{user.username}",
+        resolved_enrollment=enrollment,
+        notified_coach=db.get(Coach, enrollment.coach_id),
+        pin_resolution="master_authorized", master_actor=user,
+    )
     await manager.broadcast_json(event_payload)
     return result
 

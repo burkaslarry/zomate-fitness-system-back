@@ -253,6 +253,12 @@ class CheckinInput(BaseModel):
         return self
 
 
+class MasterSessionCheckinInput(BaseModel):
+    """[F003][S010] Bind Master proxy attendance to the displayed Hong Kong date."""
+
+    session_date: date
+
+
 class ManualLessonRedeemInput(BaseModel):
     """Staff-only ledger redeem that intentionally bypasses same-day QR attendance duplicate guards."""
 

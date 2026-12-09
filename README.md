@@ -309,3 +309,12 @@ Admin 確認會讀取已關聯續會／分期收據，首期可選扣除首 N �
 ### [F004][S002] Payment edit / 付款詳情編輯
 Admin: payment record → details → edit → save. Pending amounts, payment method, Hong Kong date and notes can be corrected (installments: amount/date/due date). Confirmed amounts are locked to preserve payment/PIN gates; metadata remains editable. Changes are audited and do not auto-confirm funds or send notifications.
 Admin：付款紀錄 → 詳情 → 編輯付款詳情 → 儲存修改。可改待確認金額、付款方式、香港日期及備註；分期記錄可改未付金額、日期及到期日。已確認金額鎖定以保護付款／PIN 狀態，其他資料仍可編輯。每次修改保留稽核紀錄，不會自動確認付款或發訊息。
+
+### Master proxy check-in / Master 代簽到
+
+`[F003][S010]` Master only: `POST /api/admin/sessions/{enrollment_id}/master-checkin`
+with `session_date` (Hong Kong today). Reuses normal attendance, credit deduction,
+duplicate protection and notifications; records the Master's username. Coaches and
+clerks must ask Master to handle exceptions, including morning bookings attended in the afternoon.
+只限 Master 替學生簽到；保留今日已確認預約、正常扣堂及防重複驗證，記錄操作人。
+Implementation: `app/main.py`, `app/schemas.py`; regression: `tests/test_master_session_checkin.py`.
