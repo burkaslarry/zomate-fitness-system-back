@@ -118,9 +118,11 @@ def course_redeemed_credits(db: Session, enrollment: CourseEnrollment) -> float:
         credit = interval_credit_hours(start, end)
         credit_by_day[original] = credit
         credit_by_day[start.date()] = credit
+    # [F002][S003] Both duo members have attendance rows; debit each shared date once.
     rows = (
         db.query(Attendance.session_calendar_date)
         .filter(Attendance.course_id == enrollment.id)
+        .distinct()
         .all()
     )
     total = 0.0

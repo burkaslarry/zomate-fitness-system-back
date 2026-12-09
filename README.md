@@ -318,3 +318,13 @@ duplicate protection and notifications; records the Master's username. Coaches a
 clerks must ask Master to handle exceptions, including morning bookings attended in the afternoon.
 只限 Master 替學生簽到；保留今日已確認預約、正常扣堂及防重複驗證，記錄操作人。
 Implementation: `app/main.py`, `app/schemas.py`; regression: `tests/test_master_session_checkin.py`.
+
+### [F002][S003] Shared duo check-in / 一對二共用簽到
+
+Partner lookup includes only the linked payer's package in today's lesson picker and PIN resolution.
+Two member attendance rows count as one shared session when calculating used credits.
+同伴可搜尋本人並選付款主帳戶的共用課程；兩人同堂出席只計一次用堂。
+`[F003][S010]` Insufficient-credit messages show payer balance and the duration-based debit;
+Master cannot silently overdraw credits (1 hour = 1 credit).
+餘額不足會顯示主帳戶剩餘及預約所需堂數；1.5 小時需 1.5 堂，不會自動補堂。
+Regression: `tests/test_duo_checkin_credits.py`; full suite: 284 passed.

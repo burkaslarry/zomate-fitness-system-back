@@ -3627,6 +3627,7 @@ def resolve_checkin_pin_context(
             .options(joinedload(CourseEnrollment.coach))
             .filter(
                 CourseEnrollment.student_id == primary_id,
+                CourseEnrollment.legacy_category_enrollment_id == group.primary_category_enrollment_id,
                 ~CourseEnrollment.id.in_(_deleted_course_enrollment_ids()),
             )
             .order_by(CourseEnrollment.id.asc())
@@ -3770,8 +3771,15 @@ def perform_lesson_checkin(
         if resolved_enrollment
         else 1.0
     )
-    if _lesson_balance_sum(db, billing_student.id) < redeem_credits - 1e-9:
-        raise HTTPException(status_code=400, detail="Student has insufficient remaining lessons.")
+    balance = _lesson_balance_sum(db, billing_student.id)
+    if balance < redeem_credits - 1e-9:
+        # [F003][S010] Explain shared-account duration requirements without bypassing real credits.
+        raise HTTPException(status_code=400, detail=(
+            f"堂數不足：{'一對二付款主帳戶' if duo_group else '學生帳戶'}"
+            f"剩餘 {format_lesson_credits(balance)} 堂，"
+            f"此預約需扣 {format_lesson_credits(redeem_credits)} 堂（按預約時長計算）。"
+            "請 Master 核對堂數或調整實際上課時長後再簽到。"
+        ))
     # [F003][S003] Credits bought on another package cannot fund an exhausted course PIN.
     db.query(CourseEnrollment).filter(CourseEnrollment.id == resolved_enrollment.id).with_for_update().one()
     if resolved_enrollment.total_lessons - course_redeemed_credits(db, resolved_enrollment) < redeem_credits - 1e-9:
@@ -4194,11 +4202,16 @@ def public_student_today_lessons(
     if student is None or _is_deleted(db, "students", student.id):
         raise HTTPException(status_code=404, detail="Student not found.")
     today = now_hk().date()
+    # [F002][S003] Partner can find the payer's shared course, scoped to the linked package only.
+    shared_category_ids = [group.primary_category_enrollment_id
+        for group in partner_category_enrollment_mirrors(db, student.id)
+        if group.primary_category_enrollment_id]
     rows = (
         db.query(CourseEnrollment)
         .options(joinedload(CourseEnrollment.coach), joinedload(CourseEnrollment.branch))
         .filter(
-            CourseEnrollment.student_id == student_id,
+            or_(CourseEnrollment.student_id == student_id,
+                CourseEnrollment.legacy_category_enrollment_id.in_(shared_category_ids)),
             ~CourseEnrollment.id.in_(_deleted_course_enrollment_ids()),
             ~CourseEnrollment.coach_id.in_(
                 select(DeletedRecord.entity_id).where(DeletedRecord.entity_type == "coaches")
