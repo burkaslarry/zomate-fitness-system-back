@@ -2717,16 +2717,8 @@ def _course_checkin_pins_for_student(
     # [F004][S002] Attendance is per course: a student may hold concurrent packages, so a
     # student-wide check-in count would repeat the same「已上」value on every course card.
     enr_ids = [enr.id for enr in rows]
-    used_by_course: dict[int, int] = {}
-    if enr_ids:
-        used_by_course = {
-            course_id: int(count)
-            for course_id, count in db.query(Attendance.course_id, func.count(Attendance.id))
-            .filter(Attendance.course_id.in_(enr_ids))
-            .group_by(Attendance.course_id)
-            .all()
-            if course_id is not None
-        }
+    # [F003][S005] Cards use redeemed duration, including one debit per shared date.
+    used_by_course = {enr.id: course_redeemed_credits(db, enr) for enr in rows}
     # [F003][S007] Converted paper ledgers keep their 已上 on the category ledger.
     legacy_prior = _category_prior_lessons_by_enrollment(db, student.id)
     # [F004][S002] Heal stale legacy shell totals before Admin Package 進度 renders.
@@ -2806,7 +2798,8 @@ def _course_checkin_pins_for_student(
         grp = duo_group_for_legacy_category(db, int(cat_id))
         if grp is None:
             continue
-        row["lessons_attended"] = shared_course_checkin_count(db, int(row["course_id"]), grp)
+        shared_course = db.get(CourseEnrollment, int(row["course_id"]))
+        row["lessons_attended"] = course_redeemed_credits(db, shared_course)
     return out
 
 
@@ -3990,6 +3983,7 @@ def _migrate_coach_personal_block_kind(db: Session) -> None:
 
 def _sync_startup() -> None:
     """[F007][S002] Short DB sessions at boot so the pool stays available during Render health checks."""
+    from .lesson_ledger_schema import ensure_fractional_lesson_ledger
     Base.metadata.create_all(bind=engine)
 
     def _boot_pass(label: str, fn) -> None:
@@ -3999,6 +3993,7 @@ def _sync_startup() -> None:
         log_event("startup_db_pass_ok", pass_label=label)
 
     _boot_pass("schema_migrations", lambda db: (
+        ensure_fractional_lesson_ledger(db),
         _migrate_branch_extended_columns(db),
         _migrate_branch_sw_code(db),
         _migrate_enrollment_merged_columns(db),
@@ -10664,16 +10659,8 @@ def coach_attendance_ledger(
     month_checkins = sum(1 for r in ledger_rows if r.get("check_in_time") not in (None, "", "--:--"))
     month_lessons = len(ledger_rows)
     enr_ids = [enr.id for enr in enrollments]
-    used_by_course: dict[int, int] = {}
-    if enr_ids:
-        used_by_course = {
-            course_id: int(count)
-            for course_id, count in db.query(Attendance.course_id, func.count(Attendance.id))
-            .filter(Attendance.course_id.in_(enr_ids))
-            .group_by(Attendance.course_id)
-            .all()
-            if course_id is not None
-        }
+    # [F008][S005] Package credits differ from the number of attendance rows.
+    used_by_course = {enr.id: course_redeemed_credits(db, enr) for enr in enrollments}
     package_rows = [
         CoachAttendanceLedgerPackageOut(
             enrollment_id=enr.id,

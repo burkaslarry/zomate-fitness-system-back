@@ -36,7 +36,7 @@ def _seed(db):
     )
     db.add_all([one_to_one, yoga])
     db.flush()
-    for enr in [one_to_one] * 6 + [yoga] * 2:
+    for index, enr in enumerate([one_to_one] * 6 + [yoga] * 2):
         db.add(
             Attendance(
                 student_id=alice.id,
@@ -44,7 +44,7 @@ def _seed(db):
                 coach_id=coach.id,
                 branch_id=branch.id,
                 attended_at=datetime(2026, 11, 1, 10),
-                session_calendar_date=date(2026, 11, 1),
+                session_calendar_date=date(2026, 11, index + 1),
             )
         )
     db.commit()

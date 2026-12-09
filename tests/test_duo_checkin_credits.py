@@ -58,3 +58,28 @@ def test_insufficient_shared_credits_explain_duration(db_session, monkeypatch):
     assert "付款主帳戶剩餘 1 堂" in error.value.detail
     assert "需扣 1.5 堂" in error.value.detail
     assert db_session.query(Attendance).count() == 0
+
+
+def test_shared_half_credit_cards_and_final_checkin(db_session, monkeypatch):
+    """[F003][S005] Both cards show 1.5 redeemed; final 1.5-hour check-in consumes exactly 1.5."""
+    payer, partner, course = _duo(db_session, monkeypatch)
+    course.scheduled_end = datetime(2026, 10, 13, 11, 30)
+    course.total_lessons = 3
+    main.apply_lesson_ledger_delta(db_session, payer, -7, "fixture")
+    db_session.commit()
+    main.perform_lesson_checkin(db_session, partner, "qr_pin", resolved_enrollment=course)
+    for member in (payer, partner):
+        card = main._course_checkin_pins_for_student(db_session, member)[0]
+        assert card["lessons_attended"] == 1.5
+        assert card["total_lessons"] - card["lessons_attended"] == 1.5
+    assert main._lesson_balance_sum(db_session, payer.id) == 1.5
+    # [F003][S003] Model the next explicit booking while preserving the first attendance date.
+    from app.models import CourseSessionOverride
+    db_session.add(CourseSessionOverride(enrollment_id=course.id,
+        original_date=date(2026, 10, 20), action="rescheduled",
+        rescheduled_start=datetime(2026, 10, 20, 10), rescheduled_end=datetime(2026, 10, 20, 11, 30)))
+    db_session.commit()
+    monkeypatch.setattr(main, "now_hk", lambda: datetime(2026, 10, 20, 10))
+    main.perform_lesson_checkin(db_session, payer, "master_proxy_checkin", resolved_enrollment=course)
+    assert main._lesson_balance_sum(db_session, payer.id) == 0
+    assert course_redeemed_credits(db_session, course) == 3

@@ -103,7 +103,9 @@ def duplicate_partner_course_pins(
         )
         if enr is None or enr.id in existing_ids or enr.id in deleted_ids:
             continue
-        attended = shared_course_checkin_count(db, enr.id, group)
+        # [F003][S005] Partner cards mirror the payer's duration-based usage.
+        from .lesson_credits import course_redeemed_credits
+        attended = course_redeemed_credits(db, enr)
         meta = duo_meta_for_category_row(
             db, student, group.primary_category_enrollment, group
         )

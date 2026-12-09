@@ -1043,8 +1043,8 @@ class CoachAttendanceLedgerPackageOut(BaseModel):
     course_title: str
     branch_name: str | None = None
     total_lessons: int
-    used_lessons: int
-    remaining_lessons: int
+    used_lessons: float
+    remaining_lessons: float
 
 
 class CoachAttendanceLedgerSummaryOut(BaseModel):
