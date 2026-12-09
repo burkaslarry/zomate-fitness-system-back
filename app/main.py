@@ -9512,6 +9512,32 @@ def admin_courses_by_day(
     return [enrollment_to_out(e) for e in picked]
 
 
+def _record_registration_attendance(db: Session, enr: CourseEnrollment, user: AppUser, submitted_at: datetime) -> None:
+    """[F003][S003] Register today's first attendance atomically; shared partners consume one debit."""
+    student = db.query(Student).filter(Student.id == enr.student_id).with_for_update().one()
+    credits = interval_credit_hours(enr.scheduled_start, enr.scheduled_end)
+    if credits > enr.total_lessons or credits > _lesson_balance_sum(db, student.id) + 1e-9:
+        raise HTTPException(status_code=400, detail="剩餘堂數不足以簽到首堂。")
+    group = duo_group_for_legacy_category(db, enr.legacy_category_enrollment_id)
+    member_ids = duo_member_student_ids(group) if group else [student.id]
+    attended_at = submitted_at.astimezone(timezone.utc).replace(tzinfo=None)
+    for sid in member_ids:
+        db.add(Attendance(student_id=sid, course_id=enr.id, coach_id=enr.coach_id,
+            branch_id=enr.branch_id, session_calendar_date=submitted_at.date(),
+            attended_at=attended_at, remarks="course_registration_first_lesson"))
+    balance = apply_lesson_ledger_delta(db, student, -credits, "checkin_redeem",
+        enrollment_id=enr.legacy_category_enrollment_id, created_by_role=user.role.lower())
+    checkin = CheckinLog(student_id=student.id, channel="course_registration",
+        remarks="今日首堂已完成，報 course 時簽到")
+    db.add(checkin)
+    db.flush()
+    db.add(AuditLog(action="checkin_redeem", student_id=student.id, course_id=enr.id,
+        coach_id=enr.coach_id, detail=json.dumps({"actor_username": user.username,
+            "actor_role": user.role, "channel": "course_registration", "checkin_id": checkin.id,
+            "lessons_redeemed": credits, "lesson_balance_after": balance,
+            "session_date": submitted_at.date().isoformat(), "submitted_at": submitted_at.isoformat()}, ensure_ascii=False)))
+
+
 def _create_course_impl(payload: CourseCreate, db: Session, user: AppUser) -> CourseOut:
     """[F002][S002]/[S003] Shared enrollment + PIN; credits package and seeds「以上堂數」attendance."""
     if not db.query(Branch).filter(
@@ -9535,6 +9561,14 @@ def _create_course_impl(payload: CourseCreate, db: Session, user: AppUser) -> Co
     dur = payload.scheduled_end - payload.scheduled_start
     first_start = datetime.combine(lesson_dates[0], payload.scheduled_start.time())
     first_end = first_start + dur
+    # [F002][S003] Submission attendance uses one server timestamp, never the browser's default date.
+    submitted_at = now_hk()
+    if payload.first_lesson_completed_today:
+        first_start = submitted_at.replace(tzinfo=None)
+        first_end = first_start + dur
+        lesson_dates = enumerate_lesson_dates(submitted_at.date(), [submitted_at.weekday()], payload.total_lessons)
+        ws = [submitted_at.weekday()]
+        series_end = lesson_dates[-1]
 
     branch = db.query(Branch).filter(Branch.id == payload.branch_id).first()
     assert branch is not None
@@ -9606,7 +9640,7 @@ def _create_course_impl(payload: CourseCreate, db: Session, user: AppUser) -> Co
             student_id=student.id,
             checkin_pin=primary_pin,
             segment_pins_json=seg_json,
-            coach_time_confirmed=False,
+            coach_time_confirmed=payload.first_lesson_completed_today,
         )
         db.add(enr)
         db.flush()
@@ -9642,6 +9676,7 @@ def _create_course_impl(payload: CourseCreate, db: Session, user: AppUser) -> Co
             # [F002][S003] Importing「以上堂數」also needs the full package credited before deduction.
             checkout_credits_ledger = (
                 (linked_renewal is not None and linked_renewal.student_id == student.id) or prior > 0
+                or payload.first_lesson_completed_today
             )
             current_bal = _lesson_balance_sum(db, student.id)
             credit_delta = pkg_sessions if checkout_credits_ledger else max(0, pkg_sessions - current_bal)
@@ -9679,6 +9714,9 @@ def _create_course_impl(payload: CourseCreate, db: Session, user: AppUser) -> Co
         if payload.course_category_id:
             # [F002][S003] Staff reg-course — sync category row + 一對二 companion for admin/installments UI.
             _link_reg_course_category_ledger(db, student=student, course_enr=enr, payload=payload, user=user)
+        if payload.first_lesson_completed_today:
+            # [F003][S003] Attendance, category link and debit commit with enrollment or all roll back.
+            _record_registration_attendance(db, enr, user, submitted_at)
     if first_created is None:
         raise HTTPException(status_code=400, detail="No valid student_ids to enroll.")
     db.commit()

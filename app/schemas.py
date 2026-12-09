@@ -463,6 +463,8 @@ class CourseCreate(BaseModel):
     total_lessons: int = Field(default=10, ge=1, le=999)
     # [F002][S003] Lessons already taken before this package was entered into the system.
     lessons_already_taken: int = Field(default=0, ge=0, le=998)
+    # [F002][S003] Explicit registration-only attendance, dated by the HK server clock.
+    first_lesson_completed_today: bool = False
     # [F002][S003] >1 → one PIN per installment tranche (2, 3 or 5 periods in the UI).
     total_installments: int = Field(default=1, ge=1, le=5)
     # Optional HKD split per installment (length must match total_installments when set).
@@ -503,6 +505,10 @@ class CourseCreate(BaseModel):
             raise ValueError("total_installments cannot exceed total_lessons.")
         if self.lessons_already_taken > self.total_lessons:
             raise ValueError("lessons_already_taken cannot exceed total_lessons.")
+        if self.first_lesson_completed_today and self.lessons_already_taken:
+            raise ValueError("今日首堂簽到不可同時填寫舊 package 已上堂數，請填 0。")
+        if self.first_lesson_completed_today and self.scheduled_end <= self.scheduled_start:
+            raise ValueError("首堂時長必須大於 0。")
         if self.installment_amounts is not None:
             if len(self.installment_amounts) != self.total_installments:
                 raise ValueError("installment_amounts length must match total_installments.")
