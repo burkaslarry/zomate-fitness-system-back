@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F004][S002]` First-payment lesson deductions now create dated attendance for explicitly booked, non-future sessions, including 1.5-hour sessions. `[F008][S004]` Coach monthly reports count these without QR; existing check-ins are reused without another debit. General paper-count adjustments remain separate. Historical synthetic dates require reconciliation before any repair.
+首期付款扣堂同步建立實際已排日期出勤（支援 1.5 堂），計入教練月結；已簽到不重複扣堂。未上課填 0；舊有手動日期須先核對再補記。
+
 `[F007][S002]` Startup upgrades historical integer lesson ledger storage to numeric(10,1). `[F003][S005]` Course cards, duo mirrors and coach package summaries use duration credits; unbooked capacity subtracts booked hours. `[F004][S002]` `scripts/repair_mandy_fractional_credit.py` appends an audited, idempotent +0.5 correction for proven rounded debit 250.
 啟動時將舊整數堂數帳本升級至一位小數；課程卡、一對二同伴、教練總覽按時長計算，待排堂數扣除已排時數。Mandy 修正腳本只補回已證實多扣的 0.5 堂，保留原帳及審計紀錄。
 

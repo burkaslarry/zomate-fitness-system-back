@@ -838,7 +838,7 @@ class CourseInstallmentMarkPaid(BaseModel):
     # [F002][S003] Category / old-package plans may have up to 12 periods.
     installment_no: int = Field(ge=1, le=12)
     # [F004][S002] Optional one-time historical lesson debit on the first confirmation.
-    deduct_lessons: int = Field(default=0, ge=0, le=999, strict=True)
+    deduct_lessons: float = Field(default=0, ge=0, le=999, multiple_of=0.5, allow_inf_nan=False)
 
 
 class CourseLessonCountsUpdate(BaseModel):
@@ -884,7 +884,7 @@ class CategoryInstallmentConfirm(BaseModel):
     """[F004][S002] Admin confirms a coach-uploaded category installment proof."""
 
     amount: float | None = Field(default=None, ge=0)
-    deduct_lessons: int = Field(default=0, ge=0, le=999, strict=True)
+    deduct_lessons: float = Field(default=0, ge=0, le=999, multiple_of=0.5, allow_inf_nan=False)
 
 
 class CategoryInstallmentAmountUpdate(BaseModel):

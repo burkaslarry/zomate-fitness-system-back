@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app import main
-from app.models import Attendance, AuditLog, CategoryEnrollment, CourseCategory, InstallmentPlan, InstallmentPayment, Receipt, RenewalRecord, Student
+from app.models import Attendance, AuditLog, CategoryEnrollment, CourseCategory, CourseSessionOverride, InstallmentPlan, InstallmentPayment, Receipt, RenewalRecord, Student
 from app.schemas import CourseInstallmentMarkPaid, CourseLessonCountsUpdate, CategoryInstallmentConfirm
 from app.payment_records import build_payment_records
 from test_client_payment_flow import _course
@@ -21,9 +21,14 @@ def _admin():
 def _prepare(db, monkeypatch):
     """[F007][S005] Seed actual proof and package credits without external messaging."""
     student, coach, course = _course(db)
-    course.coach_time_confirmed = False
+    course.coach_time_confirmed = True
     main.apply_lesson_ledger_delta(db, student, 30, "test_credit")
     monkeypatch.setattr(main, "send_payment_whatsapp_notifications", lambda *a, **kw: {})
+    monkeypatch.setattr(main, "now_hk", lambda: datetime(2026, 12, 9, 12))
+    for day in [17, 18]:
+        db.add(CourseSessionOverride(enrollment_id=course.id, original_date=date(2026,10,day),
+            action="scheduled", rescheduled_start=datetime(2026,10,day,10),
+            rescheduled_end=datetime(2026,10,day,11)))
     db.commit()
     return student, coach, course
 
@@ -42,7 +47,8 @@ def test_renewal_receipt_fallback_debit_and_replay(db_session, monkeypatch):
     main.admin_course_mark_installment_paid(course.id, payload, db_session, _admin())
     assert main._lesson_balance_sum(db_session, student.id) == 27
     assert db_session.query(Attendance).filter_by(course_id=course.id).count() == 3
-    assert db_session.query(AuditLog).filter_by(action="course_lesson_counts_edit").count() == 1
+    assert db_session.query(AuditLog).filter_by(action="payment_confirmation_attendance").count() == 1
+    assert {r.session_calendar_date for r in db_session.query(Attendance).all()} == {date(2026,10,d) for d in [16,17,18]}
     assert json.loads(course.payment_state_json)["paid_total"] == 3000
 
 
@@ -68,6 +74,51 @@ def test_category_proof_and_course_confirmation_share_state(db_session, monkeypa
     assert main._lesson_balance_sum(db_session, student.id) == 28
     main.admin_confirm_category_installment(plan.id, 1, CategoryInstallmentConfirm(deduct_lessons=2), db_session, _admin())
     assert main._lesson_balance_sum(db_session, student.id) == 28
+
+
+def test_first_paid_lesson_counts_in_coach_month_without_qr(db_session, monkeypatch):
+    """[F008][S004] First paid lesson has actual coach/date and survives confirmation replay."""
+    from app.coach_sessions import build_coach_session_rows
+    student, coach, course = _prepare(db_session, monkeypatch)
+    db_session.add(CourseCategory(name="Pilates"))
+    course.scheduled_end = datetime(2026,10,16,11,30)
+    course.payment_state_json = json.dumps({"pending_payments":{"1":{"amount":3000,"receipt_id":1}}})
+    db_session.commit()
+    payload = CourseInstallmentMarkPaid(student_id=student.id, installment_no=1, deduct_lessons=1.5)
+    main.admin_course_mark_installment_paid(course.id, payload, db_session, _admin())
+    main.admin_course_mark_installment_paid(course.id, payload, db_session, _admin())
+    attendance = db_session.query(Attendance).one()
+    assert attendance.coach_id == coach.id
+    assert attendance.session_calendar_date == date(2026,10,16)
+    assert main._lesson_balance_sum(db_session, student.id) == 28.5
+    assert main.course_redeemed_credits(db_session, course) == 1.5
+    rows = build_coach_session_rows(db_session, [course], coach_id=coach.id, from_date=date(2026,10,1), to_date=date(2026,10,31))
+    assert next(r for r in rows if r["session_date"] == "2026-10-16")["attendance_status"] == "已簽到"
+
+
+@pytest.mark.parametrize("credits,future", [(1, False), (1.5, True)])
+def test_mismatched_or_future_first_lesson_cannot_create_attendance(db_session, monkeypatch, credits, future):
+    """[F004][S002] Never invent attendance dates or silently undercharge a 90-minute slot."""
+    student, _, course = _prepare(db_session, monkeypatch)
+    course.scheduled_end = datetime(2026,10,16,11,30)
+    if future:
+        monkeypatch.setattr(main, "now_hk", lambda: datetime(2026,10,15,12))
+    with pytest.raises(HTTPException):
+        main._record_payment_confirmation_attendance(db_session, course, credits, _admin())
+    assert db_session.query(Attendance).count() == 0
+    assert main._lesson_balance_sum(db_session, student.id) == 30
+
+
+def test_already_checked_in_first_lesson_is_not_debited_again(db_session, monkeypatch):
+    """[F003][S003] Existing QR attendance is reused when Master confirms payment."""
+    student, coach, course = _prepare(db_session, monkeypatch)
+    db_session.add(Attendance(student_id=student.id, course_id=course.id, coach_id=coach.id,
+        session_calendar_date=course.scheduled_start.date(), attended_at=course.scheduled_start))
+    main.apply_lesson_ledger_delta(db_session, student, -1, "checkin_redeem")
+    db_session.flush()
+    main._record_payment_confirmation_attendance(db_session, course, 1, _admin())
+    assert db_session.query(Attendance).count() == 1
+    assert main._lesson_balance_sum(db_session, student.id) == 29
 
 
 @pytest.mark.parametrize("proof", [None, 999, "other_student", "deleted"])

@@ -7342,7 +7342,7 @@ def admin_confirm_category_installment(
         require_master_admin(user)
         if installment_no != 1:
             raise HTTPException(status_code=400, detail="只可在首期確認時扣除首 N 堂。")
-        _set_course_attended_lessons(db, course, course_redeemed_credits(db, course) + payload.deduct_lessons, user, "payment_confirmation")
+        _record_payment_confirmation_attendance(db, course, payload.deduct_lessons, user)
         saved_state = course_payment_state(course)
         saved_state["confirmation_lesson_debit_applied"] = payload.deduct_lessons
         course.payment_state_json = json.dumps(saved_state, ensure_ascii=False)
@@ -9780,6 +9780,48 @@ def _course_lesson_counts(db: Session, enr: CourseEnrollment) -> dict:
             "lesson_balance": _lesson_balance_sum(db, enr.student_id)}
 
 
+def _record_payment_confirmation_attendance(db: Session, enr: CourseEnrollment, credits: float, user: AppUser) -> None:
+    """[F004][S002] Record paid first lessons on booked dates; debit only newly attended slots."""
+    from .enrollment_schedule import confirmed_lesson_slots
+
+    student = db.query(Student).filter(Student.id == enr.student_id).with_for_update().one()
+    db.query(CourseEnrollment).filter(CourseEnrollment.id == enr.id).with_for_update().one()
+    group = duo_group_for_legacy_category(db, enr.legacy_category_enrollment_id)
+    member_ids = duo_member_student_ids(group) if group else [student.id]
+    existing = {day for (day,) in db.query(Attendance.session_calendar_date).filter(Attendance.course_id == enr.id).all()}
+    selected = []
+    total = 0.0
+    for start, end, original in sorted(confirmed_lesson_slots(db, enr)):
+        if total >= credits - 1e-9:
+            break
+        if start.date() > now_hk().date():
+            break
+        total += interval_credit_hours(start, end)
+        selected.append((start, end, original))
+    if abs(total - credits) > 1e-9:
+        raise HTTPException(status_code=400, detail="扣首堂數必須符合已上課預約時長及日期；請核對排程，未上課請填 0，之後正常簽到。")
+    # [F003][S003] A prior QR check-in already paid for the shared slot; never debit it again.
+    missing = [(start, end, original) for start, end, original in selected
+               if start.date() not in existing and original not in existing]
+    debit = sum(interval_credit_hours(start, end) for start, end, _original in missing)
+    if debit > _lesson_balance_sum(db, student.id) + 1e-9 or course_redeemed_credits(db, enr) + debit > enr.total_lessons + 1e-9:
+        raise HTTPException(status_code=400, detail="剩餘堂數不足以扣除首堂。")
+    for start, _end, _original in missing:
+        for sid in member_ids:
+            db.add(Attendance(student_id=sid, course_id=enr.id, coach_id=enr.coach_id,
+                branch_id=enr.branch_id, session_calendar_date=start.date(),
+                attended_at=start.replace(tzinfo=HK).astimezone(timezone.utc).replace(tzinfo=None),
+                remarks="payment_confirmation_attendance"))
+    if debit:
+        apply_lesson_ledger_delta(db, student, -debit, "payment_confirmation_attendance",
+            enrollment_id=enr.legacy_category_enrollment_id, created_by_role=user.role.lower())
+    db.add(AuditLog(action="payment_confirmation_attendance", student_id=student.id, course_id=enr.id,
+        detail=json.dumps({"credits_requested": credits, "credits_debited": debit,
+            "session_dates": [start.date().isoformat() for start, _end, _original in selected],
+            "edited_by": user.username}, ensure_ascii=False)))
+    db.flush()
+
+
 def _set_course_attended_lessons(db: Session, enr: CourseEnrollment, attended: float, user: AppUser, reason: str | None = None) -> dict:
     """[F004][S002] Set internal redeemed credits (excluding paper prior); preserve real check-ins."""
     student = db.query(Student).filter(Student.id == enr.student_id).with_for_update().one()
@@ -10062,7 +10104,7 @@ def admin_course_mark_installment_paid(
         require_master_admin(user)
         if payload.installment_no != 1:
             raise HTTPException(status_code=400, detail="只可在首期確認時扣除首 N 堂。")
-        _set_course_attended_lessons(db, enr, course_redeemed_credits(db, enr) + payload.deduct_lessons, user, "payment_confirmation")
+        _record_payment_confirmation_attendance(db, enr, payload.deduct_lessons, user)
         saved_state = course_payment_state(enr)
         saved_state["confirmation_lesson_debit_applied"] = payload.deduct_lessons
         enr.payment_state_json = json.dumps(saved_state, ensure_ascii=False)
