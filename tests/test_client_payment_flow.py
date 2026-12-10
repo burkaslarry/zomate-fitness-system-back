@@ -89,8 +89,8 @@ def test_three_installments_then_full_balance_use_only_the_four_agreed_templates
         assert "如有疑問，請 WhatsApp 6052 9291 查詢。此號碼用作系統通知。" in emitted[0]["message"]
         # [F005][S003] Reuse the existing message keys without installment schedule wording.
         assert all("分期安排" not in message["message"] for message in emitted)
-        if installment == 1:
-            assert context["installment_notes"] == "第9堂付第2期；第19堂付第3期"
+        # [F005][S003] Every installment uses the fixed input, never the payment schedule.
+        assert context["installment_notes"] == "請向教練查詢"
     assert course_payment_state(enrollment)["paid_total"] == 9000
     assert _messages(db_session, student, enrollment)[1]["student"]["wa_me_url"].startswith("https://wa.me/85293103031?")
 

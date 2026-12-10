@@ -280,7 +280,8 @@ def build_payment_context(
         "amount_paid": _fmt_hkd(amount_paid),
         "total_amount": _fmt_hkd(total_amount),
         "amount_owing": _fmt_hkd(amount_owing),
-        "installment_notes": installment_notes.strip(),
+        # [F005][S003] Keep the approved Meta template; replace only its schedule input.
+        "installment_notes": "請向教練查詢",
     }
 
 
