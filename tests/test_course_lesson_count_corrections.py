@@ -50,9 +50,10 @@ def test_legacy_display_counts_and_patch_exclude_prior_from_debit(db_session):
         assert result["remaining_lessons"] == 45 - target
         assert result["lesson_balance"] == balance
     assert db_session.get(Attendance, real.id) is real
-    with pytest.raises(HTTPException):
-        main.admin_course_lesson_counts(course.id, CourseLessonCountsUpdate(attended_lessons=15), db_session, user)
-    assert main._lesson_balance_sum(db_session, student.id) == 29
+    result = main.admin_course_lesson_counts(course.id, CourseLessonCountsUpdate(attended_lessons=15), db_session, user)
+    assert result["attended_lessons"] == 15
+    assert main._lesson_balance_sum(db_session, student.id) == 30
+    assert db_session.get(Attendance, real.id) is real
 
 
 def test_half_credit_source_uses_duration_and_integer_correction_delta(db_session):
@@ -71,6 +72,39 @@ def test_half_credit_source_uses_duration_and_integer_correction_delta(db_sessio
     assert main.course_redeemed_credits(db_session, course) == 0.5
     assert main._lesson_balance_sum(db_session, student.id) == 29.5
     assert db_session.get(Attendance, real.id) is real
+
+
+def test_paper_seven_to_six_refunds_once_and_preserves_total(db_session, monkeypatch):
+    """[F004][S002] Master corrects imported 7 to 6 without inventing attendance or changing package total."""
+    student, course, real, user = _seed(db_session, prior=7)
+    db_session.delete(real)
+    course.total_lessons = 3
+    category = db_session.get(CategoryEnrollment, course.legacy_category_enrollment_id)
+    category.total_lessons = 10
+    main.apply_lesson_ledger_delta(db_session, student, -26, "test_balance")
+    db_session.commit()
+    monkeypatch.setattr(main, "_notify_student_course_updated", lambda *args: None)
+    for _ in range(2):
+        result = main.admin_course_lesson_counts(course.id,
+            CourseLessonCountsUpdate(total_lessons=10, attended_lessons=6, reason="Correct import typo"), db_session, user)
+        assert (result["total_lessons"], result["attended_lessons"], result["remaining_lessons"]) == (10, 6, 4)
+        assert result["lesson_balance"] == 4
+    assert course.total_lessons == 4
+    assert db_session.query(Attendance).count() == 0
+    assert main._category_prior_lessons_imported(db_session, student.id, category.id) == 6
+
+
+def test_import_correction_cannot_reduce_real_attendance(db_session, monkeypatch):
+    """[F004][S002] Correcting paper history cannot erase a real check-in or refund its debit."""
+    student, course, real, user = _seed(db_session, prior=7)
+    balance = main._lesson_balance_sum(db_session, student.id)
+    with pytest.raises(HTTPException) as error:
+        main.admin_course_lesson_counts(course.id,
+            CourseLessonCountsUpdate(attended_lessons=0, reason="Invalid correction"), db_session, user)
+    assert error.value.status_code == 400
+    assert main._lesson_balance_sum(db_session, student.id) == balance
+    assert db_session.get(Attendance, real.id) is real
+    assert main._category_prior_lessons_imported(db_session, student.id, course.legacy_category_enrollment_id) == 7
 
 
 def test_internal_helper_keeps_redemption_contract_for_initial_confirmation(db_session):

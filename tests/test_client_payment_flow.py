@@ -87,6 +87,8 @@ def test_three_installments_then_full_balance_use_only_the_four_agreed_templates
         assert context["amount_paid"] == "HKD 3000"
         assert context["amount_owing"] == f"HKD {owing}"
         assert "如有疑問，請 WhatsApp 6052 9291 查詢。此號碼用作系統通知。" in emitted[0]["message"]
+        # [F005][S003] Reuse the existing message keys without installment schedule wording.
+        assert all("分期安排" not in message["message"] for message in emitted)
         if installment == 1:
             assert context["installment_notes"] == "第9堂付第2期；第19堂付第3期"
     assert course_payment_state(enrollment)["paid_total"] == 9000

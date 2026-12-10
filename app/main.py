@@ -9923,6 +9923,30 @@ def admin_course_lesson_counts(course_id: int, payload: "CourseLessonCountsUpdat
     prior = (_category_prior_lessons_imported(db, enr.student_id, int(enr.legacy_category_enrollment_id or 0))
              if course_payment_state(enr).get("legacy_category") else 0)
     before_notification = _course_counts_notification_value(_course_lesson_counts(db, enr))
+    # [F004][S002] Paper imports are editable facts, not immutable physical check-ins.
+    # Lowering their count refunds only the import difference and expands remaining shell capacity.
+    if prior and payload.attended_lessons < prior + course_redeemed_credits(db, enr):
+        redeemed = course_redeemed_credits(db, enr)
+        adjustments = db.query(Attendance).filter(Attendance.course_id == enr.id,
+            Attendance.remarks == "admin_course_count_adjustment").count()
+        immutable = redeemed - adjustments
+        if payload.attended_lessons < immutable:
+            raise HTTPException(status_code=400, detail="已上堂數不可少於實際簽到堂數。")
+        if payload.attended_lessons < prior + immutable:
+            new_prior = payload.attended_lessons - immutable
+            if not float(new_prior).is_integer():
+                raise HTTPException(status_code=400, detail="舊帳已上堂數須為整數，請保留實際簽到時長。")
+            category = db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
+            student = db.query(Student).filter(Student.id == enr.student_id).with_for_update().one()
+            if payload.total_lessons is not None and payload.total_lessons < payload.attended_lessons:
+                raise HTTPException(status_code=400, detail="總堂數不可少於已上堂數。")
+            _apply_category_prior_lessons(db, student, category, int(new_prior), user.role.lower())
+            enr.total_lessons += prior - int(new_prior)
+            db.add(AuditLog(action="course_imported_prior_edit", student_id=student.id, course_id=enr.id,
+                detail=json.dumps({"before": prior, "after": int(new_prior), "edited_by": user.username,
+                    "reason": payload.reason}, ensure_ascii=False)))
+            prior = int(new_prior)
+            db.flush()
     # [F004][S002] A capacity correction changes balance once; imported prior stays outside the shell.
     new_total = getattr(payload, "total_lessons", None)
     if new_total is not None:

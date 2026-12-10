@@ -54,7 +54,6 @@ DEFAULT_WHATSAPP_TEMPLATES: list[dict[str, str]] = [
 付款記錄金額：{{amount_paid}}
 課程總額：{{total_amount}}
 尚欠：{{amount_owing}}
-分期安排：{{installment_notes}}
 
 如有疑問，請 WhatsApp 6052 9291 查詢。此號碼用作系統通知。""",
     },
@@ -88,7 +87,6 @@ DEFAULT_WHATSAPP_TEMPLATES: list[dict[str, str]] = [
 付款記錄金額：{{amount_paid}}
 課程總額：{{total_amount}}
 尚欠：{{amount_owing}}
-分期安排：{{installment_notes}}
 
 如有疑問，請 WhatsApp 6052 9291 查詢。此號碼用作系統通知。""",
     },
