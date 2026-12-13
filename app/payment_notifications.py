@@ -24,6 +24,7 @@ from .lesson_credits import format_lesson_credits
 from .course_payment_state import course_payment_state
 from .whatsapp_business import normalize_whatsapp_phone
 from .models import (
+    Attendance,
     CategoryEnrollment,
     Coach,
     CourseEnrollment,
@@ -797,6 +798,28 @@ def _package_remaining_for_enrollment(db: Session, enrollment: CourseEnrollment)
     return quantize_lesson_credits(max(0.0, total - redeemed))
 
 
+def _checkin_booking_summary(
+    db: Session, enrollment: CourseEnrollment, remaining: float, checked_in_at: datetime | None,
+) -> str:
+    """[F003][S009] Explain future reservations without redeeming them or changing Meta templates."""
+    from .enrollment_schedule import confirmed_lesson_slots
+    from .lesson_credits import interval_credit_hours, quantize_lesson_credits
+    from .timezone import utc_to_hk
+
+    clock = utc_to_hk(checked_in_at or datetime.utcnow()).replace(tzinfo=None)
+    attended = {day for (day,) in db.query(Attendance.session_calendar_date).filter(
+        Attendance.course_id == enrollment.id).all()}
+    slots = sorted((start, end) for start, end, original in confirmed_lesson_slots(db, enrollment)
+        if start >= clock and original not in attended and start.date() not in attended)
+    if not slots:
+        return ""
+    held = quantize_lesson_credits(sum(interval_credit_hours(start, end) for start, end in slots))
+    times = "；".join(f"{start:%Y-%m-%d %H:%M}–{end:%H:%M}" for start, end in slots)
+    available = quantize_lesson_credits(max(0.0, remaining - held))
+    return (f"已預約（香港）：{times}（共 {format_lesson_credits(held)} 堂，未簽到）；"
+        f"扣除以上預約後可再安排：{format_lesson_credits(available)} 堂")
+
+
 def _student_package_remaining_rows(db: Session, student_id: int) -> list[dict[str, Any]]:
     """[F003][S003] Active packages with remaining lessons — one row per course card."""
     from .models import DeletedRecord
@@ -875,13 +898,19 @@ def send_checkin_student_whatsapp(
     selected_remaining = _package_remaining_for_enrollment(db, enrollment)
     package_lines = _format_package_remaining_lines(package_rows)
     package_compact = _format_package_remaining_compact(package_rows)
+    # [F003][S003] Reuse existing body parameters so approved template text stays unchanged.
+    booking_summary = _checkin_booking_summary(db, enrollment, selected_remaining, checked_in_at)
+    remaining_text = format_lesson_credits(float(selected_remaining))
+    if booking_summary:
+        remaining_text += f" 堂；{booking_summary}"
+        package_compact += f"；{enrollment.title}：{booking_summary}"
     when = _checkin_whatsapp_clock(checked_in_at)
     msg = (
         f"【Zomate 簽到確認】\n"
         f"{student.full_name}，你已成功簽到。\n"
         f"課程：{enrollment.title}\n"
         f"簽到時間（香港）：{when}\n"
-        f"本課程剩餘堂數：{format_lesson_credits(float(selected_remaining))}\n"
+        f"本課程剩餘堂數：{remaining_text}\n"
         f"各 package 剩餘堂數：\n{package_lines}\n\n"
         "查詢請 WhatsApp 6052 9291。此號碼用作系統通知。"
     )
@@ -899,7 +928,7 @@ def send_checkin_student_whatsapp(
             "checkin_time": when,
             "lesson_balance": package_compact,
             "lessons_attended": str(attended_display),
-            "lessons_remaining": format_lesson_credits(float(selected_remaining)),
+            "lessons_remaining": remaining_text,
             "package_remaining": package_compact,
             "checked_in_at": when,
         },
@@ -930,6 +959,11 @@ def send_checkin_coach_whatsapp(
     if coach is None or not (coach.phone or "").strip():
         return None
     attended_display, selected_remaining = whatsapp_lesson_counts(db, student.id, enrollment)
+    # [F003][S003] Coach receives the same distinction between balance and reservations.
+    booking_summary = _checkin_booking_summary(db, enrollment, selected_remaining, checked_in_at)
+    remaining_text = format_lesson_credits(float(selected_remaining))
+    if booking_summary:
+        remaining_text += f" 堂；{booking_summary}"
     # Coach must see remaining for the package the student just checked into — never account total.
     when = _checkin_whatsapp_clock(checked_in_at)
     phone_display = _student_phone_display(student)
@@ -949,7 +983,7 @@ def send_checkin_coach_whatsapp(
         f"課程：{enrollment.title}\n"
         f"簽到時間（香港）：{when}\n"
         f"本課程已上：{attended_display} 堂\n"
-        f"本課程剩餘堂數：{format_lesson_credits(float(selected_remaining))}\n\n"
+        f"本課程剩餘堂數：{remaining_text}\n\n"
         "如有疑問，請 WhatsApp 6052 9291 查詢。此號碼用作系統通知。"
     )
     log_whatsapp_fn(
@@ -964,9 +998,9 @@ def send_checkin_coach_whatsapp(
             "student_phone": packed_phone,
             "course_title": enrollment.title,
             "checkin_time": when,
-            "lesson_balance": format_lesson_credits(float(selected_remaining)),
+            "lesson_balance": remaining_text,
             "lessons_attended": str(attended_display),
-            "lessons_remaining": format_lesson_credits(float(selected_remaining)),
+            "lessons_remaining": remaining_text,
             "checked_in_at": when,
         },
     )

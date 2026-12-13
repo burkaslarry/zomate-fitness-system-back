@@ -1,12 +1,12 @@
 """[F003][S003] Check-in persistence, notification recipients and duplicate protection."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 from fastapi import HTTPException
 
 from app import main
-from app.models import Attendance, Branch, Coach, CourseEnrollment, Student, WhatsAppLog
+from app.models import Attendance, Branch, Coach, CourseEnrollment, CourseSessionOverride, Student, WhatsAppLog
 
 
 def _checkin_data(db, opted_in=True):
@@ -149,3 +149,44 @@ def test_checkin_does_not_notify_when_commit_fails(db_session, monkeypatch):
     db_session.rollback()
     assert db_session.query(Attendance).count() == 0
     assert main._lesson_balance_sum(db_session, student.id) == 10
+
+
+@pytest.mark.parametrize("duration,available", [(1, "37"), (1.5, "36.5")])
+def test_checkin_separates_actual_remaining_from_future_reservations(db_session, duration, available):
+    """[F003][S009] Forty credits minus two check-ins stays 38 despite a future reservation."""
+    from app.payment_notifications import send_checkin_student_whatsapp, send_checkin_coach_whatsapp
+
+    student, coach, enrollment = _checkin_data(db_session)
+    enrollment.total_lessons = 40
+    enrollment.scheduled_start = datetime(2026, 12, 4, 20)
+    enrollment.scheduled_end = datetime(2026, 12, 4, 21)
+    for day, action, end_hour, end_minute in [
+        (12, "scheduled", 16, 0), (26, "rescheduled", 15 + int(duration), 30 if duration == 1.5 else 0),
+        (27, "cancelled", 16, 0),
+    ]:
+        db_session.add(CourseSessionOverride(enrollment_id=enrollment.id,
+            original_date=date(2026, 12, day), action=action,
+            rescheduled_start=datetime(2026, 12, day, 15),
+            rescheduled_end=datetime(2026, 12, day, end_hour, end_minute)))
+    for day in (4, 12):
+        db_session.add(Attendance(student_id=student.id, course_id=enrollment.id,
+            session_calendar_date=date(2026, 12, day), attended_at=datetime(2026, 12, day, 7)))
+    db_session.commit()
+    captured = []
+
+    def capture(db, student, phone, message, **kwargs):
+        """[F003][S003] Inspect the existing Meta parameter payload without sending messages."""
+        captured.append((message, kwargs["template_context"]))
+
+    args = dict(student=student, enrollment=enrollment, lesson_balance_after=37,
+        checked_in_at=datetime(2026, 12, 12, 7, 5))
+    send_checkin_student_whatsapp(db_session, capture, **args)
+    send_checkin_coach_whatsapp(db_session, capture, coach=coach, **args)
+    for message, context in captured:
+        assert context["lessons_remaining"].startswith("38 堂；")
+        assert "2026-12-26 15:00" in context["lessons_remaining"]
+        assert f"可再安排：{available} 堂" in context["lessons_remaining"]
+        assert "2026-12-27" not in message
+        assert "2026-12-12 15:00" not in message
+        assert "已預約" in context["lesson_balance"]
+    assert db_session.query(Attendance).count() == 2
