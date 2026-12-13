@@ -1197,18 +1197,18 @@ def _assert_initial_staff_booking(start: datetime, end: datetime) -> None:
 
 def _assert_change_notice(start: datetime, *, actor_role: str | None = None, cancellation: bool = False) -> None:
     """[F003][S004]
-    Coach may cancel at least one minute before start; rescheduling stays before start.
-    Admin/Clerk (and other staff) still need 24h notice.
+    Staff may cancel an unchecked single lesson after its start/end; ownership and attendance locks apply upstream.
+    Rescheduling retains the coach-before-start and staff-24h rules.
     """
+    # [F003][S009] Proxy cancellation corrects forgotten bookings without changing consumed lessons.
+    if cancellation and (actor_role or "").upper() in {"COACH", "ADMIN", "CLERK"}:
+        return
     now = _session_policy_now()
     if (actor_role or "").upper() == "COACH":
-        # [F003][S009] Single-session cancellation accepts exactly one minute of notice.
-        if cancellation and start < now + timedelta(minutes=1):
-            raise HTTPException(status_code=400, detail="取消今堂須最少於課堂開始前 1 分鐘處理。")
         if start <= now:
             raise HTTPException(
                 status_code=400,
-                detail="課堂已開始或已完結，教練不可再改期或取消。",
+                detail="課堂已開始或已完結，教練不可再改期。",
             )
         return
     if start < now + timedelta(hours=24):
@@ -11551,6 +11551,13 @@ def coach_student_records(
     return CoachStudentRecordOut(
         student_id=student.id,
         full_name=coach_student_name(student),
+        # [F008][S005] Saved onboarding basics follow the ownership check; only expose the HKID prefix.
+        hkid=(student.hkid or "")[:4] or None,
+        email=student.email,
+        chinese_name=student.chinese_name,
+        nickname=student.nickname,
+        gender=student.gender,
+        health_notes=student.health_notes,
         phone=student.phone,
         lesson_balance=bal,
         lesson_credits_available=avail,
@@ -12243,7 +12250,9 @@ def coach_cancel_one_session(
             course_id=enr.id,
             coach_id=cid,
             detail=json.dumps(
-                {"original_date": original_date.isoformat(), "cancelled_slot": current_start.isoformat()},
+                {"original_date": original_date.isoformat(), "cancelled_slot": current_start.isoformat(),
+                 "actor_username": user.username, "actor_role": user.role,
+                 "after_start": current_start <= _session_policy_now()},
                 ensure_ascii=False,
             ),
         )

@@ -22,8 +22,10 @@ Payment and booking notifications use the selected package's attendance and bala
 
 ### [F003][S009] Coach single-session cancellation / 教練取消今堂
 
-Assigned coaches can cancel an unsigned single lesson at least one minute before its start (Hong Kong time). Exactly one minute is accepted; less than one minute and started lessons are rejected. Ownership, attendance locks, other lesson dates, PIN and payment records are preserved. Rescheduling and staff 24-hour notice policies are unchanged.
-所屬教練可於開課前最少 1 分鐘取消未簽到的單堂；剛好 1 分鐘可取消，不足 1 分鐘或已開始則拒絕。保留權限及簽到鎖定、其他課堂、PIN 和付款紀錄；改期及職員 24 小時規則不變。
+Assigned coaches and authorized staff can proxy-cancel an unchecked single lesson before or after its start/end. Ownership, attendance locks, other lesson dates, PIN and payment records are preserved; the audit records actor and whether the lesson had started. Rescheduling rules are unchanged.
+所屬教練及有權職員可代取消未簽到單堂，即使已過開始／完結時間；保留所屬權限、簽到鎖定、其他課堂、PIN 及付款，審計記錄操作者及是否過時。改期規則不變。
+
+`[F008][S005]` Coach student records include saved onboarding basics (HKID prefix only, email, Chinese name, nickname, gender, health notes, birthday and emergency contacts) after ownership verification. 教練學生詳情經權限驗證後提供已儲存報名基本資料；身份證只回傳頭 4 碼。
 
 ### [F001][S001] English name / 英文名
 

@@ -2,12 +2,16 @@
 
 from datetime import date, datetime
 
+import json
+import pytest
+from app import main
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.coach_sessions import build_coach_session_rows
 from app.database import Base
-from app.models import Branch, Coach, CourseCategory, CourseEnrollment, CourseSessionOverride, Student
+from app.models import AppUser, Attendance, AuditLog, Branch, Coach, CourseCategory, CourseEnrollment, CourseSessionOverride, Student
 
 
 def _series_fixture() -> tuple[Session, Coach, CourseEnrollment]:
@@ -91,3 +95,44 @@ def test_reschedule_one_lesson_preserves_lesson_number_and_pin() -> None:
     assert moved["original_session_date"] == "2026-10-12"
     assert moved["lesson_no"] == 2
     assert moved["checkin_pin"] == "10192"
+
+
+@pytest.mark.parametrize("role", ["COACH", "ADMIN", "CLERK"])
+def test_past_proxy_cancel_preserves_package_and_audits_actor(monkeypatch, role):
+    """[F003][S009] Exercise actual cancellation after end, with notifications stubbed locally."""
+    db, coach, enrollment = _series_fixture()
+    monkeypatch.setattr(main, "_session_policy_now", lambda: datetime(2026, 10, 6, 12))
+    monkeypatch.setattr(main, "log_whatsapp", lambda *args, **kwargs: None)
+    user = AppUser(username="cancel-qa", role=role, coach_id=coach.id, password_salt="", password_hash="")
+    result = main.coach_cancel_one_session(enrollment.id, date(2026, 10, 5),
+        main.CoachSessionCancelBody(coach_id=coach.id), db, user)
+    assert result["ok"]
+    rows = build_coach_session_rows(db, [enrollment], coach_id=coach.id,
+        from_date=date(2026, 10, 1), to_date=date(2026, 10, 31))
+    assert [row["session_date"] for row in rows] == ["2026-10-19"]
+    assert enrollment.total_lessons == 3
+    assert enrollment.checkin_pin == "10192"
+    audit = json.loads(db.query(AuditLog).filter_by(action="coach_cancel_session").one().detail)
+    assert audit["actor_username"] == "cancel-qa"
+    assert audit["actor_role"] == role
+    assert audit["after_start"] is True
+    db.close()
+
+
+def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch):
+    """[F003][S009] Expired bookings do not let another coach cancel or undo consumed attendance."""
+    db, coach, enrollment = _series_fixture()
+    monkeypatch.setattr(main, "_session_policy_now", lambda: datetime(2026, 10, 6, 12))
+    user = AppUser(username="other", role="COACH", coach_id=coach.id + 1, password_salt="", password_hash="")
+    with pytest.raises(main.HTTPException) as denied:
+        main.coach_cancel_one_session(enrollment.id, date(2026, 10, 5), main.CoachSessionCancelBody(), db, user)
+    assert denied.value.status_code == 403
+    user.coach_id = coach.id
+    db.add(Attendance(student_id=enrollment.student_id, course_id=enrollment.id,
+        coach_id=coach.id, session_calendar_date=date(2026, 10, 5), attended_at=datetime(2026, 10, 5, 10)))
+    db.commit()
+    with pytest.raises(main.HTTPException) as locked:
+        main.coach_cancel_one_session(enrollment.id, date(2026, 10, 5), main.CoachSessionCancelBody(), db, user)
+    assert locked.value.status_code == 409
+    assert db.query(CourseSessionOverride).filter_by(action="cancelled").count() == 0
+    db.close()

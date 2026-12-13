@@ -731,6 +731,13 @@ class CoachStudentRecordOut(BaseModel):
     )
     allowed_duration_hours: list[float] = Field(default_factory=list)
     date_of_birth: date | None = None
+    # [F008][S005] Read-only onboarding basics on the coach-owned student dossier.
+    hkid: str | None = None
+    email: str | None = None
+    chinese_name: str | None = None
+    nickname: str | None = None
+    gender: str | None = None
+    health_notes: str | None = None
     emergency_contact_name: str | None = None
     emergency_contact_relationship: str | None = None
     emergency_contact_phone: str | None = None

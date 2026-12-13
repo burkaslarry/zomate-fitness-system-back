@@ -12,6 +12,12 @@ def _seed(db):
     coach = Coach(full_name="Coach Fung", phone="91230000", branch=branch, active=True)
     alice = Student(
         full_name="Alice Wong",
+        hkid="A1234567",
+        email="alice@example.test",
+        chinese_name="陳同學",
+        nickname="Alice",
+        gender="female",
+        health_notes="膝部舊患",
         phone="91110001",
         branch=branch,
         date_of_birth=date(1995, 4, 12),
@@ -87,6 +93,12 @@ def test_coach_student_records_exposes_personal_info_and_periods(db_session):
 
     rec = main.coach_student_records(student_id=alice.id, coach_id=coach.id, db=db_session, user=admin)
     assert rec.date_of_birth == date(1995, 4, 12)
+    assert rec.hkid == "A123"
+    assert rec.email == "alice@example.test"
+    assert rec.chinese_name == "陳同學"
+    assert rec.nickname == "Alice"
+    assert rec.gender == "female"
+    assert rec.health_notes == "膝部舊患"
     assert rec.emergency_contact_name == "Bob Wong"
     assert rec.emergency_contact_relationship == "Father"
     assert rec.emergency_contact_phone == "92220002"

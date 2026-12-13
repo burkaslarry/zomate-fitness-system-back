@@ -124,17 +124,12 @@ def test_reschedule_notices_still_enforced(monkeypatch):
         main._assert_initial_staff_booking(datetime(2026, 10, 23, 14), datetime(2026, 10, 23, 15, 5))
 
 
-@pytest.mark.parametrize("seconds,allowed", [(61, True), (60, True), (59, False), (0, False), (-60, False)])
-def test_coach_single_cancellation_one_minute_boundary(monkeypatch, seconds, allowed):
-    """[F003][S009] Only coach single cancellation gets the one-minute cutoff."""
+@pytest.mark.parametrize("role", ["COACH", "ADMIN", "CLERK"])
+@pytest.mark.parametrize("seconds", [61, 60, 59, 0, -60, -86400])
+def test_staff_single_cancellation_allows_past_bookings(monkeypatch, seconds, role):
+    """[F003][S009] Authorized staff may cancel an unchecked booking even after its end."""
     from datetime import timedelta
     now = datetime(2026, 12, 5, 13, 59)
     monkeypatch.setattr(main, "_session_policy_now", lambda: now)
     start = now + timedelta(seconds=seconds)
-    if allowed:
-        main._assert_change_notice(start, actor_role="COACH", cancellation=True)
-    else:
-        with pytest.raises(HTTPException, match="1 分鐘"):
-            main._assert_change_notice(start, actor_role="COACH", cancellation=True)
-    with pytest.raises(HTTPException, match="24 小時"):
-        main._assert_change_notice(start, actor_role="ADMIN", cancellation=True)
+    main._assert_change_notice(start, actor_role=role, cancellation=True)
