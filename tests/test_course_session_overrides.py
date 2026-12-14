@@ -105,8 +105,14 @@ def test_past_proxy_cancel_preserves_package_and_audits_actor(monkeypatch, role)
     monkeypatch.setattr(main, "log_whatsapp", lambda *args, **kwargs: None)
     user = AppUser(username="cancel-qa", role=role, coach_id=coach.id, password_salt="", password_hash="")
     result = main.coach_cancel_one_session(enrollment.id, date(2026, 10, 5),
-        main.CoachSessionCancelBody(coach_id=coach.id), db, user)
+        main.CoachSessionCancelBody(), db, user)
     assert result["ok"]
+    # [F003][S009] Reload persisted data after commit, rather than trusting the response or identity cache.
+    db.expire_all()
+    saved = db.query(CourseSessionOverride).filter_by(enrollment_id=enrollment.id,
+        original_date=date(2026, 10, 5)).one()
+    assert saved.action == "cancelled"
+    assert saved.created_by_username == "cancel-qa"
     rows = build_coach_session_rows(db, [enrollment], coach_id=coach.id,
         from_date=date(2026, 10, 1), to_date=date(2026, 10, 31))
     assert [row["session_date"] for row in rows] == ["2026-10-19"]

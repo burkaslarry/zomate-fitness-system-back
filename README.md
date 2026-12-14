@@ -22,6 +22,8 @@ Payment and booking notifications use the selected package's attendance and bala
 
 ### [F003][S009] Coach single-session cancellation / 教練取消今堂
 
+Staff proxy cancellation resolves a missing coach ID from the stored booking and commits the cancelled override; coach ownership checks remain enforced. 職員代取消可由後端按預約查出教練並儲存取消狀態，毋須依賴前端額外傳送 coach ID；教練所屬權限維持。
+
 Assigned coaches and authorized staff can proxy-cancel an unchecked single lesson before or after its start/end. Ownership, attendance locks, other lesson dates, PIN and payment records are preserved; the audit records actor and whether the lesson had started. Rescheduling rules are unchanged.
 所屬教練及有權職員可代取消未簽到單堂，即使已過開始／完結時間；保留所屬權限、簽到鎖定、其他課堂、PIN 及付款，審計記錄操作者及是否過時。改期規則不變。
 

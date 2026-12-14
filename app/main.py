@@ -12106,7 +12106,6 @@ def _require_enrollment_session(
     coach_id: int | None,
 ) -> tuple[int, CourseEnrollment, CourseSessionOverride | None, datetime, datetime]:
     """[F003][S009] Resolve one immutable series date and its current effective slot."""
-    cid = _resolve_coach_id_param(db, user, coach_id)
     enr = (
         db.query(CourseEnrollment)
         .options(*_enrollment_load_options())
@@ -12115,6 +12114,11 @@ def _require_enrollment_session(
     )
     if not enr or _is_deleted(db, "course_enrollments", enrollment_id):
         raise HTTPException(status_code=404, detail="Enrollment not found.")
+    # [F003][S009] Staff proxy actions resolve the assigned coach from the persisted booking.
+    # Coach identities still resolve from their login; explicit conflicting IDs stay forbidden.
+    cid = _resolve_coach_id_param(
+        db, user, enr.coach_id if coach_id is None and user.role in {"ADMIN", "CLERK"} else coach_id
+    )
     if enr.coach_id != cid:
         raise HTTPException(status_code=403, detail="This class is not assigned to this coach.")
     from .enrollment_schedule import confirmed_lesson_slots
