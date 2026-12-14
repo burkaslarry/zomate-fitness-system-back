@@ -534,6 +534,7 @@ class CoachPersonalBlock(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False, default="其他事項")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # [F003][S003] "personal" = 其他事項; "trial" = 新學生試堂 (name in title, phone below).
+    color: Mapped[str] = mapped_column(String(20), nullable=False, default="slate", server_default="slate")
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="personal", server_default="personal")
     student_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     start_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

@@ -46,6 +46,21 @@ def test_all_day_cross_day_personal_block(db_session, monkeypatch):
     assert mid[0].id == out.id
 
 
+def test_private_color_survives_reload_and_trial_is_red(db_session, monkeypatch):
+    """[F003][S003] Colour belongs to the event; trials cannot override their fixed red."""
+    coach, user = _coach_user(db_session, monkeypatch)
+    main.coach_create_personal_block(CoachPersonalBlockCreate(
+        title="私人安排", color="purple", day=date(2026, 10, 25), start_hour=10,
+    ), db_session, user)
+    main.coach_create_personal_block(CoachPersonalBlockCreate(
+        title="試堂", color="green", kind="trial", student_phone="91234567",
+        day=date(2026, 10, 26), start_hour=10,
+    ), db_session, user)
+    db_session.expire_all()
+    blocks = main.coach_list_personal_blocks(coach_id=coach.id, db=db_session, user=user)
+    assert [block.color for block in blocks] == ["purple", "red"]
+
+
 def test_timed_cross_day_personal_block(db_session, monkeypatch):
     coach, user = _coach_user(db_session, monkeypatch)
     out = main.coach_create_personal_block(

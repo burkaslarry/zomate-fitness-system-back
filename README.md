@@ -1,5 +1,7 @@
 # Zomate Fitness Backend
 
+`[F003][S003]` Personal calendar blocks persist a validated named colour; trials force red. Startup adds the colour column with slate for existing blocks. 私人事項保存指定色票，試堂固定紅色；啟動時新增顏色欄位，舊事項預設灰色。
+
 `[F004][S002]` First-payment lesson deductions now create dated attendance for explicitly booked, non-future sessions, including 1.5-hour sessions. `[F008][S004]` Coach monthly reports count these without QR; existing check-ins are reused without another debit. General paper-count adjustments remain separate. Historical synthetic dates require reconciliation before any repair.
 首期付款扣堂同步建立實際已排日期出勤（支援 1.5 堂），計入教練月結；已簽到不重複扣堂。未上課填 0；舊有手動日期須先核對再補記。
 

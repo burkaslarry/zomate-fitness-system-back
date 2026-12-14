@@ -1195,11 +1195,15 @@ class CoachPersonalBlockCreate(BaseModel):
     title: str = Field(default="其他事項", min_length=1, max_length=200)
     notes: str | None = Field(default=None, max_length=500)
     kind: Literal["personal", "trial"] = "personal"
+    # [F003][S003] Named palette prevents arbitrary CSS; trials always render red.
+    color: Literal["slate", "blue", "green", "purple", "orange", "pink", "red"] = "slate"
     student_phone: str | None = Field(default=None, max_length=30)
     coach_id: int | None = None
 
 
 class CoachPersonalBlockOut(BaseModel):
+    # [F003][S003] Persist per-event colour across devices and calendar views.
+    color: str = "slate"
     id: int
     coach_id: int
     title: str

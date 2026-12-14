@@ -3967,6 +3967,8 @@ def _migrate_user_custom_permissions(db: Session) -> None:
 def _migrate_coach_personal_block_kind(db: Session) -> None:
     """[F003][S003] Coach calendar marks gain 試堂 kind + trial student phone."""
     try:
+        # [F003][S003] Existing private events retain their slate colour.
+        db.execute(text("ALTER TABLE zomate_fs_coach_personal_blocks ADD COLUMN IF NOT EXISTS color VARCHAR(20) NOT NULL DEFAULT 'slate'"))
         db.execute(
             text(
                 "ALTER TABLE zomate_fs_coach_personal_blocks "
@@ -12398,6 +12400,7 @@ def coach_create_personal_block(
     _assert_initial_staff_booking(start, end)
     _assert_personal_block_range_available(db, cid, start, end)
     row = CoachPersonalBlock(
+        color="red" if payload.kind == "trial" else payload.color,
         coach_id=cid,
         title=title,
         notes=(payload.notes or "").strip() or None,
