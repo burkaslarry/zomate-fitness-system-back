@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+`[F005][S004]` Staff may POST `/api/admin/whatsapp-logs/{id}/resend` for failed logs.
+Startup creates the retry table; original payloads, actor, attempt count and Meta acceptance
+are retained. Accepted/in-flight/uncertain retries lock against duplicate sends; opt-out wins.
+職員可補發失敗通知；啟動建立重送紀錄表，保存原參數、操作者及結果，避免重複並尊重學生通知設定。
+
 `[F003][S003]` Personal calendar blocks persist a validated named colour; trials force red. Startup adds the colour column with slate for existing blocks. 私人事項保存指定色票，試堂固定紅色；啟動時新增顏色欄位，舊事項預設灰色。
 
 `[F004][S002]` First-payment lesson deductions now create dated attendance for explicitly booked, non-future sessions, including 1.5-hour sessions. `[F008][S004]` Coach monthly reports count these without QR; existing check-ins are reused without another debit. General paper-count adjustments remain separate. Historical synthetic dates require reconciliation before any repair.

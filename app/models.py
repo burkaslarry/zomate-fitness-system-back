@@ -421,6 +421,21 @@ class WhatsAppLog(Base):
     student: Mapped["Student"] = relationship(back_populates="whatsapp_logs")
 
 
+class WhatsAppDispatch(Base):
+    """[F005][S004] Original template payload and durable manual retry claim per log."""
+
+    __tablename__ = "zomate_fs_whatsapp_dispatches"
+
+    log_id: Mapped[int] = mapped_column(ForeignKey("zomate_fs_whatsapp_logs.id", ondelete="CASCADE"), primary_key=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    retry_state: Mapped[str] = mapped_column(String(20), default="ready", nullable=False)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    retried_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    retried_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class WhatsAppMessageTemplate(Base):
     """[F005][S003] Admin-editable WhatsApp message templates (student / coach audiences)."""
 

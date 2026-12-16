@@ -38,6 +38,8 @@ from reportlab.pdfgen.canvas import Canvas
 import qrcode
 
 from .config import settings
+from .models import WhatsAppDispatch
+from .whatsapp_retry import retry_log
 from .course_payment_state import course_payment_state, record_course_payment
 from .coach_package_facts import package_money_facts, legacy_package_facts
 from .database import Base, db_session, engine, get_db
@@ -1401,6 +1403,16 @@ def log_whatsapp(
         log_message = f"[api_accepted] {message}"
     log = WhatsAppLog(student_id=student.id, recipient=meta_recipient, message=log_message)
     db.add(log)
+    # [F005][S003] Preserve original approved template parameters for exact future retries.
+    if template_key and template_context is not None:
+        from .whatsapp_business import resolve_meta_template, build_body_parameters
+        meta = resolve_meta_template(template_key)
+        if meta:
+            db.flush()
+            db.add(WhatsAppDispatch(log_id=log.id, payload={
+                "name": meta["name"], "language": meta["language"],
+                "parameters": build_body_parameters(meta["body_params"], template_context),
+            }))
 
 
 def _set_whatsapp_reminder_opt_in(student: Student, opted_in: bool) -> None:
@@ -7942,15 +7954,28 @@ def whatsapp_logs(
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> list[dict]:
     logs = db.query(WhatsAppLog).order_by(WhatsAppLog.id.desc()).limit(limit).all()
+    # [F005][S004] Include retry results while retaining the original failure evidence.
+    retries = {row.log_id: row for row in db.query(WhatsAppDispatch).filter(
+        WhatsAppDispatch.log_id.in_([item.id for item in logs])).all()}
     return [
         {
             "id": item.id,
             "recipient": item.recipient,
             "message": item.message,
             "created_at": utc_to_hk_iso(item.created_at),
+            "retry_state": retries[item.id].retry_state if item.id in retries else "ready",
+            "retry_count": retries[item.id].retry_count if item.id in retries else 0,
+            "retry_error": retries[item.id].last_error if item.id in retries else None,
         }
         for item in logs
     ]
+
+
+@app.post("/api/admin/whatsapp-logs/{log_id}/resend")
+def resend_whatsapp_log(log_id: int, db: Session = Depends(get_db),
+                        user: AppUser = Depends(require_admin_or_clerk)) -> dict:
+    """[F005][S004] Authorized manual retry without replaying attendance or payments."""
+    return retry_log(db, log_id, user.username)
 
 
 @app.get("/api/webhooks/whatsapp")

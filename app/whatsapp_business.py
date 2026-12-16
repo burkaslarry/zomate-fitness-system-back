@@ -46,6 +46,7 @@ class WhatsAppSendResult:
     error: str | None = None
     to: str | None = None
     template_name: str | None = None
+    uncertain: bool = False
 
 
 def normalize_whatsapp_phone(phone: str) -> str:
@@ -189,6 +190,7 @@ class WhatsAppBusinessClient:
                     ok=False,
                     dry_run=False,
                     error=str(msg),
+                    uncertain=resp.status_code >= 500,
                     to=to,
                     template_name=template_name,
                 )
@@ -215,6 +217,7 @@ class WhatsAppBusinessClient:
                 ok=False,
                 dry_run=False,
                 error=str(exc),
+                uncertain=True,
                 to=to,
                 template_name=template_name,
             )
