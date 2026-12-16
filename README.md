@@ -1,5 +1,9 @@
 # Zomate Fitness Backend
 
+`[F005][S003]` Payment/course-start dates include `(第X堂)`, where X is displayed
+lessons attended plus one; existing Meta templates remain unchanged. Dates awaiting
+scheduling remain unchanged. 開課／付款通知日期加上「第 X 堂」（已上堂數＋1），待安排文字不變。
+
 `[F005][S004]` Staff may POST `/api/admin/whatsapp-logs/{id}/resend` for failed logs.
 Startup creates the retry table; original payloads, actor, attempt count and Meta acceptance
 are retained. Accepted/in-flight/uncertain retries lock against duplicate sends; opt-out wins.

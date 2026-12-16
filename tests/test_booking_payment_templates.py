@@ -53,7 +53,7 @@ def test_booking_payment_routing(db_session, installments, paid, expected):
     assert calls[0]["template_key"] == expected
     assert result["student"]["template_key"] == expected
     context = calls[0]["template_context"]
-    assert context["next_lesson_date"] == "2026-12-08 10:30 (已更新)"
+    assert context["next_lesson_date"] == f"2026-12-08 10:30 (已更新) (第{float(context['lessons_attended']) + 1:g}堂)"
     assert context["pin"] == "12345"
     assert "2026-12-08 10:30 (已更新)" in calls[0]["message"]
     if installments:

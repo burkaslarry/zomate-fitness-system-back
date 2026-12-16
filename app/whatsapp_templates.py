@@ -268,12 +268,16 @@ def build_payment_context(
     else:
         student_name = student_display_name or student.full_name or "—"
         student_phone = _display_phone(student.phone)
+    # [F005][S003] Annotate an actual course date using the same displayed attendance count.
+    course_date = next_lesson_date or "—"
+    if re.match(r"^\d{4}-\d{2}-\d{2}(?:\b|T)", course_date):
+        course_date = f"{course_date} (第{max(0, lessons_attended) + 1:g}堂)"
     return {
         "course_title": course_title or "—",
         "student_name": student_name,
         "student_phone": student_phone,
         "pin": pin or "—",
-        "next_lesson_date": next_lesson_date or "—",
+        "next_lesson_date": course_date,
         "lessons_attended": str(max(0, lessons_attended)),
         "lessons_remaining": str(max(0, lessons_remaining)),
         "payment_status": payment_status,
