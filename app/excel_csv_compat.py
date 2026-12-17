@@ -15,6 +15,24 @@ from decimal import Decimal
 from typing import Any
 
 
+def excel_csv_text(content: str) -> str:
+    """[F001][S003] UTF-8 BOM and text phone cells for Excel; whitespace-safe on re-import."""
+    rows = list(csv.reader(io.StringIO(content.lstrip("\ufeff"))))
+    if not rows:
+        return "\ufeff"
+    phone_columns = {i for i, header in enumerate(rows[0])
+        if "phone" in header.lower() or "電話" in header or header == "Emergency Contact Number"}
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(rows[0])
+    for row in rows[1:]:
+        for i in phone_columns:
+            if i < len(row) and row[i].strip():
+                row[i] = "\t" + row[i].strip()
+        writer.writerow(row)
+    return "\ufeff" + buf.getvalue()
+
+
 def csv_cell(row: dict[str, Any], *keys: str) -> str:
     """[F001][S003] First non-empty value among alias keys (case-sensitive then stripped)."""
     for key in keys:

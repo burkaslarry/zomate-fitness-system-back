@@ -44,6 +44,7 @@ from .course_payment_state import course_payment_state, record_course_payment
 from .coach_package_facts import package_money_facts, legacy_package_facts
 from .database import Base, db_session, engine, get_db
 from .excel_csv_compat import (
+    excel_csv_text,
     FUNG_PAYMENT_HEADERS,
     FUNG_STUDENT_HEADERS,
     csv_cell,
@@ -6310,7 +6311,7 @@ def export_payment_records_csv(
         start_date=start_date, end_date=end_date, coach_id=coach_id, sort_order=sort_order)
     filename = f'payment-records-{month}.csv' if month else "payment-records.csv"
     return PlainTextResponse(
-        text,
+        excel_csv_text(text),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
@@ -6333,7 +6334,7 @@ def export_payment_records_zip(
         start_date=start_date, end_date=end_date, coach_id=coach_id, sort_order=sort_order)
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("payment-records.csv", csv_text.encode("utf-8-sig"))
+        zf.writestr("payment-records.csv", excel_csv_text(csv_text).encode("utf-8"))
         added: set[str] = set()
         for r in rows:
             rel = (r.get("receipt_file_path") or "").strip()
@@ -6418,7 +6419,7 @@ def export_payment_records_fung_csv(
         )
     fung_name = f"payment-records-fung-{month}.csv" if month else "payment-records-fung.csv"
     return PlainTextResponse(
-        "\ufeff" + buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{fung_name}"'},
     )
@@ -6733,7 +6734,7 @@ def export_course_categories_csv(
     ):
         w.writerow([c.name])
     return PlainTextResponse(
-        buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="course-categories.csv"'},
     )
@@ -8352,7 +8353,7 @@ def export_branches_csv(
             ]
         )
     return PlainTextResponse(
-        buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="branches.csv"'},
     )
@@ -8697,7 +8698,7 @@ def export_coaches_csv(
         hd = coach.hire_date.isoformat() if coach.hire_date else ""
         w.writerow([coach.full_name, coach.phone, code, hd])
     return PlainTextResponse(
-        buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="coaches.csv"'},
     )
@@ -8820,7 +8821,7 @@ def export_students_csv(
     for s in _students_for_admin_export(db, coach_id):
         w.writerow(_student_system_row(db, s))
     return PlainTextResponse(
-        buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="students.csv"'},
     )
@@ -8840,6 +8841,12 @@ def export_students_xlsx(
     ws.append(_STUDENT_CSV_HEADERS)
     for s in _students_for_admin_export(db, coach_id):
         ws.append(_student_system_row(db, s))
+        # [F001][S003] Preserve phone prefixes and leading zeros as literal Excel text.
+        for column in (2, 12):
+            cell = ws.cell(ws.max_row, column)
+            cell.value = str(cell.value or "")
+            cell.data_type = "s"
+            cell.number_format = "@"
     ws.freeze_panes = "A2"
     buf = io.BytesIO()
     wb.save(buf)
@@ -8878,7 +8885,7 @@ def export_students_fung_csv(
             ]
         )
     return PlainTextResponse(
-        "\ufeff" + buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="students-fung.csv"'},
     )
@@ -9344,7 +9351,7 @@ def export_attendance_template_csv(user: AppUser = Depends(require_admin_or_cler
     w.writerow(["student_name", "phone", "pin", "checkin_time_iso"])
     w.writerow(["Larry Lo", "+85291234567", "12345", "2026-04-26T10:00:00Z"])
     return PlainTextResponse(
-        buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="attendance-template.csv"'},
     )
@@ -10674,7 +10681,7 @@ def coach_export_sessions_xlsx(
         )
     log_event("coach_sessions_export", coach_id=cid, count=len(rows))
     return PlainTextResponse(
-        buf.getvalue(),
+        excel_csv_text(buf.getvalue()),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="coach-sessions.csv"'},
     )
