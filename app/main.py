@@ -6337,6 +6337,45 @@ def export_payment_records_csv(
     )
 
 
+def _payment_records_workbook(rows: list[dict]) -> bytes:
+    """[F004][S002] Real Unicode XLSX with literal text phones and safe string cells."""
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "付款紀錄"
+    sheet.append(_PAYMENT_CSV_HEADERS)
+    for row in rows:
+        sheet.append([row.get(key, "") if row.get(key) is not None else "" for key in _PAYMENT_CSV_HEADERS])
+        for cell, key in zip(sheet[sheet.max_row], _PAYMENT_CSV_HEADERS):
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+            if "phone" in key:
+                cell.value = str(cell.value or "")
+                cell.data_type = "s"
+                cell.number_format = "@"
+    sheet.freeze_panes = "A2"
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+@app.get("/api/admin/payment-records/export.xlsx")
+def export_payment_records_xlsx(
+    status: str | None = Query(default=None), q: str | None = Query(default=None),
+    month: str | None = Query(default=None), start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None), coach_id: int | None = Query(default=None, ge=1),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
+    db: Session = Depends(get_db), user: AppUser = Depends(require_admin_or_clerk),
+) -> Response:
+    """[F004][S002] Export the filtered payment rows as Excel only."""
+    rows = build_payment_records(db, status=status, q=q, month=month, start_date=start_date,
+        end_date=end_date, coach_id=coach_id, sort_order=sort_order, file_url_fn=_file_url)
+    return Response(content=_payment_records_workbook(rows),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="payment-records.xlsx"'})
+
+
 @app.get("/api/admin/payment-records/export.zip")
 def export_payment_records_zip(
     status: str | None = Query(default=None),
@@ -6349,19 +6388,19 @@ def export_payment_records_zip(
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> Response:
-    """[F004][S002] Export payment CSV + related receipt photo/PDF folders as ZIP."""
+    """[F004][S002] Export Excel and the selected records' uploaded payment proofs."""
     csv_text, rows = _payment_records_csv_text(db, status=status, q=q, month=month,
         start_date=start_date, end_date=end_date, coach_id=coach_id, sort_order=sort_order)
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("payment-records.csv", excel_csv_text(csv_text).encode("utf-8"))
+        zf.writestr("payment-records.xlsx", _payment_records_workbook(rows))
         added: set[str] = set()
         for r in rows:
             rel = (r.get("receipt_file_path") or "").strip()
             if not rel or rel in added:
                 continue
             path = (UPLOADS_DIR / rel).resolve()
-            if not str(path).startswith(str(UPLOADS_DIR)) or not path.is_file():
+            if not path.is_relative_to(UPLOADS_DIR.resolve()) or not path.is_file():
                 continue
             # Keep folder layout: receipts/{HKID}/filename
             arc = rel if rel.startswith("receipts/") else f"receipts/{rel}"
@@ -6371,9 +6410,9 @@ def export_payment_records_zip(
             "README.txt",
             (
                 "Zomate payment-records export\n"
-                "- payment-records.csv: full payment / renewal / installment rows\n"
+                "- payment-records.xlsx: full payment / renewal / installment rows\n"
                 "- receipts/: receipt images & PDFs linked from receipt_file_path\n"
-                "Import: upload this ZIP (or CSV alone) via 付款紀錄 → 匯入.\n"
+                "Payment proof files belong to the exported payment rows.\n"
             ),
         )
     mem.seek(0)
@@ -6501,6 +6540,9 @@ async def import_payment_records(
                         base = Path(entry).name.lower()
                         if base == "payment-records.csv" or entry.endswith("/payment-records.csv"):
                             csv_text = data.decode("utf-8-sig")
+                        elif base == "payment-records.xlsx":
+                            # [F004][S002] Accept the Excel workbook from the current ZIP export.
+                            csv_text = upload_bytes_to_csv_text(data, base)
                         elif "/receipts/" in f"/{entry}" or entry.startswith("receipts/"):
                             # Normalize to receipts/...
                             idx = entry.find("receipts/")

@@ -41,3 +41,37 @@ def test_student_exports_keep_chinese_and_literal_phone_cells(db_session):
         assert cell.value == expected
         assert cell.data_type == 's'
         assert cell.number_format == '@'
+
+
+def test_payment_zip_contains_excel_and_only_linked_proof_files(db_session, monkeypatch, tmp_path):
+    """[F004][S002] Both options share filtered rows; ZIP includes only their uploaded proofs."""
+    import zipfile
+
+    proofs = tmp_path / 'receipts'
+    proofs.mkdir()
+    (proofs / 'paid.pdf').write_bytes(b'payment-proof')
+    (proofs / 'unrelated.pdf').write_bytes(b'unrelated')
+    monkeypatch.setattr(main, 'UPLOADS_DIR', tmp_path)
+    rows = [{'student_name': '陳小明', 'student_phone': '+85201234567',
+        'receipt_file_path': 'receipts/paid.pdf', 'amount': 1200}]
+    captured = []
+
+    def filtered_rows(db, **kwargs):
+        """[F004][S002] Capture filters without loading production records."""
+        captured.append(kwargs)
+        return rows
+
+    monkeypatch.setattr(main, 'build_payment_records', filtered_rows)
+    args = dict(status=None, q='陳', month=None, start_date=None, end_date=None,
+        coach_id=3, sort_order='desc', db=db_session, user=SimpleNamespace(role='ADMIN'))
+    excel = main.export_payment_records_xlsx(**args)
+    response = main.export_payment_records_zip(**args)
+    with zipfile.ZipFile(io.BytesIO(response.body)) as archive:
+        assert set(archive.namelist()) == {'payment-records.xlsx', 'receipts/paid.pdf', 'README.txt'}
+        assert archive.read('receipts/paid.pdf') == b'payment-proof'
+        sheet = load_workbook(io.BytesIO(archive.read('payment-records.xlsx'))).active
+    headers = [cell.value for cell in sheet[1]]
+    phone = sheet.cell(2, headers.index('student_phone') + 1)
+    assert phone.value == '+85201234567' and phone.data_type == 's' and phone.number_format == '@'
+    assert load_workbook(io.BytesIO(excel.body)).active.cell(2, headers.index('student_name') + 1).value == '陳小明'
+    assert all(filters['coach_id'] == 3 and filters['q'] == '陳' for filters in captured)
