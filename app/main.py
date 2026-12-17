@@ -165,6 +165,7 @@ from .schemas import (
     LedgerAdjustInput,
     LoginInput,
     WorkspaceSwitchInput,
+    PasswordChangeInput,
     BookingRemarkInput,
     LoginSession,
     ExpenseCreate,
@@ -5591,6 +5592,25 @@ def auth_switch_workspace(payload: WorkspaceSwitchInput, Authorization: str | No
     return _login_session_payload(_workspace_user(db, user, session), token)
 
 
+@app.post("/api/auth/password")
+def auth_change_password(payload: PasswordChangeInput, Authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> dict:
+    """[F007][S004] Master changes only their own password, retaining only this session."""
+    actor = get_current_user(Authorization=Authorization, db=db)
+    user = db.query(AppUser).filter(AppUser.id == actor.id).with_for_update().one()
+    if not is_master_admin(user.username, user.role):
+        raise HTTPException(status_code=403, detail="僅 Master 可修改本人密碼。")
+    if not _verify_password(payload.current_password, user.password_salt, user.password_hash):
+        raise HTTPException(status_code=400, detail="原密碼不正確。")
+    if payload.new_password == payload.current_password or not payload.new_password.strip():
+        raise HTTPException(status_code=400, detail="請使用與原密碼不同的新密碼。")
+    user.password_salt, user.password_hash = _make_password_record(payload.new_password)
+    token = _parse_auth_header(Authorization)
+    db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.token != token).delete(synchronize_session=False)
+    db.add(WorkspaceAudit(user_id=user.id, action="password_change", detail="Self-service password change; other sessions revoked."))
+    db.commit()
+    return {"ok": True}
+
+
 def _system_user_out(user: AppUser) -> SystemUserOut:
     access_role = normalize_access_role(user.role, user.username)
     custom = getattr(user, "custom_permissions", None)
@@ -7664,6 +7684,16 @@ def admin_patch_course_category(
         raise HTTPException(status_code=400, detail="No fields to update.")
     if "is_active" in data and data["is_active"] is not None:
         row.is_active = bool(data["is_active"])
+    # [F002][S001] Rename the existing category, preserving every enrollment reference.
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="請輸入課堂類別名稱。")
+        duplicate = db.query(CourseCategory.id).filter(CourseCategory.id != row.id,
+            func.lower(CourseCategory.name) == name.lower()).first()
+        if duplicate:
+            raise HTTPException(status_code=409, detail="課堂類別名稱已存在。")
+        row.name = name
     db.commit()
     db.refresh(row)
     log_event("course_category_patched", category_id=category_id, is_active=row.is_active)

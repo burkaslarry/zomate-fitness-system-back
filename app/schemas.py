@@ -202,6 +202,7 @@ class CourseCategoryAdminUpdate(BaseModel):
     """[F011][S001] 課堂和分店管理 — 啟用／停用 course category。"""
 
     is_active: bool | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class TrialClassCreate(BaseModel):
@@ -321,6 +322,12 @@ class LoginSession(BaseModel):
 class WorkspaceSwitchInput(BaseModel):
     """[F007][S004] Only two server-validated destinations are accepted."""
     workspace: Literal["master", "coach"]
+
+
+class PasswordChangeInput(BaseModel):
+    """[F007][S004] Self-service password update requires the current secret."""
+    current_password: str = Field(min_length=1, max_length=64)
+    new_password: str = Field(min_length=12, max_length=64)
 
 
 class AccessRightsMatrixOut(BaseModel):
