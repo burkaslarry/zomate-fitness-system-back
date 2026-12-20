@@ -16,6 +16,7 @@ from .coach_package_facts import package_display_total
 from .models import Attendance, BookingRemark, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
 from .timezone import hk_calendar_date, now_hk, utc_to_hk
 from .student_names import coach_student_name
+from .category_display import current_category_label
 
 
 def coach_skill_category_ids(db: Session, coach_id: int) -> list[int]:
@@ -37,6 +38,11 @@ def resolve_enrollment_category(
     db: Session, enr: CourseEnrollment, *, skill_ids: set[int] | None = None
 ) -> tuple[int | None, str | None]:
     """[F008][S001] Map scheduled enrollment to course category via CategoryEnrollment or title."""
+    # [F008][S001] Persisted package linkage wins over mutable titles and current coach skills.
+    if enr.legacy_category_enrollment_id:
+        linked = db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
+        if linked is not None and linked.student_id == enr.student_id and linked.course_category:
+            return linked.course_category_id, linked.course_category.name
     if skill_ids is None:
         skill_ids = set(coach_skill_category_ids(db, enr.coach_id))
 
@@ -50,16 +56,18 @@ def resolve_enrollment_category(
         .all()
     )
     best: tuple[int | None, str | None] = (None, None)
+    candidates = set()
     for ce in cat_rows:
         if ce.course_category_id not in skill_ids:
             continue
         name = ce.course_category.name
-        if name in enr.title:
+        if name in current_category_label(db, enr.title):
             return ce.course_category_id, name
+        candidates.add(ce.course_category_id)
         if best[0] is None:
             best = (ce.course_category_id, name)
 
-    if best[0] is not None:
+    if best[0] is not None and len(candidates) == 1:
         return best
 
     cats = (
@@ -69,9 +77,15 @@ def resolve_enrollment_category(
         .all()
     )
     for cat in sorted(cats, key=lambda c: -len(c.name)):
-        if cat.name in enr.title:
+        if cat.name in current_category_label(db, enr.title):
             return cat.id, cat.name
     return None, None
+
+
+def enrollment_display_title(db: Session, enr: CourseEnrollment) -> str:
+    """[F002][S001] Live category label without rewriting historical package/payment snapshots."""
+    _category_id, name = resolve_enrollment_category(db, enr)
+    return name or current_category_label(db, enr.title)
 
 
 def session_attendance_status(
@@ -187,7 +201,7 @@ def build_coach_session_rows(
                         student_id=student.id,
                         session_date=session_date,
                     ),
-                    "course_title": enr.title,
+                    "course_title": cat_name,
                     "lesson_no": lesson_no,
                     "total_lessons": display_total,
                     "branch_code": branch.code if branch else None,

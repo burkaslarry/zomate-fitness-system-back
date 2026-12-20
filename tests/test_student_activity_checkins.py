@@ -11,5 +11,6 @@ def test_activity_contains_checkin_and_course(db_session):
     assert len(rows) == 1
     assert rows[0]["id"] == -attendance.id
     assert rows[0]["ref_id"] == course.id
-    assert rows[0]["course_title"] == course.title
+    # [F002][S001] The linked category is the live label; package title remains the original snapshot.
+    assert rows[0]["course_title"] == "Paper package"
     assert rows[0]["session_date"] == attendance.session_calendar_date.isoformat()

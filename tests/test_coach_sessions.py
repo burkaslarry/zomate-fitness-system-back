@@ -7,6 +7,47 @@ from app.main import _coach_payment_summary
 from app.models import Branch, Coach, CourseCategory, CourseEnrollment, RenewalRecord, Student
 
 
+def test_renamed_linked_category_wins_over_old_title_and_coach_skills(db_session):
+    """[F002][S001] Renames survive multiple packages without mutating stored titles or credits."""
+    from app.models import CategoryEnrollment
+    from app.coach_sessions import enrollment_display_title
+
+    branch = Branch(name="Rename", code="RN", address="a", active=True)
+    coach = Coach(full_name="Rename Coach", phone="90000121", branch=branch, active=True)
+    student = Student(full_name="Rename Student", phone="90000122", hkid="RN01")
+    category = CourseCategory(name="續會學生一對一", is_active=True, is_deleted=False, created_by_role="test")
+    db_session.add_all([branch, coach, student, category])
+    db_session.flush()
+    linked = CategoryEnrollment(student_id=student.id, course_category_id=category.id,
+        started_at=date(2026, 12, 1), total_lessons=10, status="completed")
+    db_session.add(linked)
+    db_session.flush()
+    course = CourseEnrollment(title="續會學生一對一（舊 package）", student_id=student.id,
+        branch_id=branch.id, coach_id=coach.id, legacy_category_enrollment_id=linked.id,
+        scheduled_start=datetime(2026, 12, 3, 12, 30), scheduled_end=datetime(2026, 12, 3, 13, 30),
+        total_lessons=10, checkin_pin="12345", coach_time_confirmed=True)
+    db_session.add(course)
+    db_session.flush()
+    category.name = "續1:1"
+    db_session.commit()
+    assert resolve_enrollment_category(db_session, course, skill_ids=set()) == (category.id, "續1:1")
+    assert enrollment_display_title(db_session, course) == "續1:1"
+    rows = build_coach_session_rows(db_session, [course], coach_id=coach.id, day=date(2026, 12, 3))
+    assert rows and rows[0]["course_title"] == "續1:1"
+    assert rows[0]["category_id"] == category.id
+    assert course.title == "續會學生一對一（舊 package）"
+    assert course.total_lessons == linked.total_lessons == 10
+    # [F002][S001] Recover renames made before alias tracking was installed; reruns are idempotent.
+    from app.category_display import backfill_category_aliases, current_category_label
+    from app.models import CourseCategoryNameAlias
+    backfill_category_aliases(db_session)
+    db_session.flush()
+    backfill_category_aliases(db_session)
+    db_session.flush()
+    assert db_session.query(CourseCategoryNameAlias).count() == 1
+    assert current_category_label(db_session, "10 堂 · 續會學生一對一") == "10 堂 · 續1:1"
+
+
 def test_resolve_enrollment_category_from_title(db_session):
     branch = Branch(name="TST", code="TST2", address="a", active=True)
     coach = Coach(full_name="C", phone="90000002", branch=branch, active=True)

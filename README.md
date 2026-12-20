@@ -1,5 +1,9 @@
 # Zomate Fitness Backend
 
+`[F002][S001]` Category rename history preserves aliases; startup recovers aliases from explicit same-student package links. Admin payments, installments, student rosters/history and duo cards use current names; seed startup no longer recreates renamed categories. Existing financial records, package titles and sent messages are not rewritten. 類別改名保留別名，啟動時按明確套票關聯補回舊名對照，統一付款、分期、學生及雙人套票顯示；不改交易或已發訊息。
+
+`[F002][S001]` Live coach calendar, package cards, pending bookings, payment overview and attendance history resolve current category names through the persisted category-enrollment link before title/skill fallbacks. Historical stored package titles and sent messages are untouched. 教練日曆、套票、待排程、收費及出勤顯示先按既有類別關聯取最新名稱，不改歷史套票標題或已發訊息。
+
 `[F005][S003]` Payment/course-start dates include `(第X堂)`, where X is displayed
 lessons attended plus one; existing Meta templates remain unchanged. Dates awaiting
 scheduling remain unchanged. 開課／付款通知日期加上「第 X 堂」（已上堂數＋1），待安排文字不變。

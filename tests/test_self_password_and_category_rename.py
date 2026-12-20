@@ -56,3 +56,28 @@ def test_category_rename_keeps_id_and_rejects_blank_or_duplicate(db_session):
         with pytest.raises(HTTPException):
             main.admin_patch_course_category(category.id, CourseCategoryAdminUpdate(name=name), db_session, user)
     assert category.name == "新課堂"
+
+
+def test_rename_alias_chain_keeps_legacy_payment_labels_current(db_session):
+    """[F002][S001] Multiple renames update unlinked labels without rewriting financial snapshots."""
+    from app.category_display import current_category_label
+    from app.models import CourseCategoryNameAlias
+    category = CourseCategory(name="續會學生一對一", created_by_role="admin")
+    db_session.add(category)
+    db_session.commit()
+    user = SimpleNamespace(role="ADMIN")
+    main.admin_patch_course_category(category.id, CourseCategoryAdminUpdate(name="續1:1"), db_session, user)
+    main.admin_patch_course_category(category.id, CourseCategoryAdminUpdate(name="續會私教"), db_session, user)
+    assert current_category_label(db_session, "10 堂 · 續會學生一對一") == "10 堂 · 續會私教"
+    assert current_category_label(db_session, "續1:1（舊 package）") == "續會私教（舊 package）"
+    assert db_session.query(CourseCategoryNameAlias).count() == 2
+
+
+def test_renamed_duo_category_retains_duo_behavior(db_session):
+    """[F002][S003] Label changes cannot turn a shared duo package into an individual package."""
+    from app.duo_groups import is_duo_course_category
+    category = CourseCategory(name="新學生一對二", created_by_role="admin")
+    db_session.add(category)
+    db_session.commit()
+    main.admin_patch_course_category(category.id, CourseCategoryAdminUpdate(name="新1:2"), db_session, SimpleNamespace(role="ADMIN"))
+    assert is_duo_course_category(category)

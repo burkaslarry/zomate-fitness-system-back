@@ -127,6 +127,14 @@ def parse_segment_pins_json(raw: str | None) -> list[InstallmentSegmentPinOut]:
     return out
 
 
+def _enrollment_current_title(enr: CourseEnrollment) -> str:
+    """[F002][S001] Shared course serializers resolve live labels without mutating ORM titles."""
+    from sqlalchemy.orm import object_session
+    from .category_display import current_category_label, linked_category_name
+    db = object_session(enr)
+    return current_category_label(db, enr.title, linked_category_name(db, enr)[0]) if db else enr.title
+
+
 def enrollment_to_out(enr: CourseEnrollment) -> CourseOut:
     """[F009][S003] Project one enrollment as CourseOut (id = enrollment.id, single student)."""
     branch = enr.branch
@@ -146,7 +154,7 @@ def enrollment_to_out(enr: CourseEnrollment) -> CourseOut:
     total = getattr(enr, "total_lessons", None) or 1
     return CourseOut(
         id=enr.id,
-        title=enr.title,
+        title=_enrollment_current_title(enr),
         branch_id=enr.branch_id,
         branch_name=branch.name,
         branch_address=branch.address,

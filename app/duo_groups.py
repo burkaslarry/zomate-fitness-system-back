@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload
 
 from .models import CategoryEnrollment, CourseCategory, DuoGroup, Student
+from .category_display import current_category_label
 
 DUO_CATEGORY_NAMES = frozenset(
     {
@@ -24,7 +25,16 @@ def is_duo_course_category(category: CourseCategory | None) -> bool:
     if category is None:
         return False
     name = (category.name or "").strip()
-    return name in DUO_CATEGORY_NAMES
+    if name in DUO_CATEGORY_NAMES:
+        return True
+    # [F002][S003] Renaming the label must not disable a previously configured duo category.
+    from sqlalchemy.orm import object_session
+    from .models import CourseCategoryNameAlias
+    db = object_session(category)
+    return bool(db and db.query(CourseCategoryNameAlias.id).filter(
+        CourseCategoryNameAlias.category_id == category.id,
+        CourseCategoryNameAlias.name.in_(DUO_CATEGORY_NAMES),
+    ).first())
 
 
 def duo_group_for_legacy_category(
@@ -111,7 +121,7 @@ def duplicate_partner_course_pins(
         )
         row = {
             "course_id": enr.id,
-            "course_title": enr.title,
+            "course_title": current_category_label(db, enr.title, group.course_category_id),
             "branch_id": enr.branch_id,
             "branch_name": enr.branch.name if enr.branch else "—",
             "coach_name": (enr.coach.full_name if enr.coach else None) or "—",

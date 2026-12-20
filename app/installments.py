@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from .course_payment_state import course_payment_state
+from .category_display import current_category_label, linked_category_name
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -206,7 +207,7 @@ def build_installment_ledger(db: Session, *, student_id: int | None = None) -> l
                     "student_id": student.id,
                     "student_name": student.full_name,
                     "student_phone": student.phone,
-                    "label": enr.title or "Course",
+                    "label": current_category_label(db, enr.title, linked_category_name(db, enr)[0]) or "Course",
                     "coach_name": enr.coach.full_name if enr.coach else None,
                     **branch_fields(enr.branch_id or student.branch_id),
                     "periods": periods,

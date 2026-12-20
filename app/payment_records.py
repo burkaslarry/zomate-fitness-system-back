@@ -11,6 +11,7 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal
 
 from .timezone import utc_to_hk
+from .category_display import current_category_label, linked_category_name
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -89,6 +90,7 @@ def _index_course_links_by_renewal(db: Session, student_ids: list[int]) -> dict[
             except (TypeError, ValueError, json.JSONDecodeError):
                 pass
         by_renewal[renewal_id] = {
+            "category_id": linked_category_name(db, enr)[0],
             "course_enrollment_id": enr.id,
             "student_id": enr.student_id,
             "installment_no": installment_no,
@@ -462,7 +464,12 @@ def build_payment_records(
         else:
             rec_status = "outstanding"
         pkg = package_map.get(rr.package_id) if rr.package_id else None
-        category_name = extract_renewal_category_label(rr.remarks) or (pkg.name if pkg else None)
+        category_name = current_category_label(db, extract_renewal_category_label(rr.remarks) or (pkg.name if pkg else None), course_link.get("category_id") if course_link else None)
+        # [F002][S001] An exact linked category also overrides stale package labels in payment rows.
+        original_category = pkg.name if pkg else extract_renewal_category_label(rr.remarks)
+        payment_label = build_renewal_payment_label(lessons=int(rr.lessons), remarks=rr.remarks, package_name=pkg.name if pkg else None)
+        if original_category and category_name and course_link and course_link.get("category_id"):
+            payment_label = payment_label.replace(original_category, category_name)
         resolved_branch = (
             rr.branch_id
             or (course_link.get("branch_id") if course_link else None)
@@ -481,11 +488,7 @@ def build_payment_records(
             "status": rec_status,
             "coach_id": rr.coach_id or (course_link.get("coach_id") if course_link else None),
             "coach_name": rr.coach_name or (course_link.get("coach_name") if course_link else None),
-            "label": build_renewal_payment_label(
-                lessons=int(rr.lessons),
-                remarks=rr.remarks,
-                package_name=pkg.name if pkg else None,
-            ),
+            "label": current_category_label(db, payment_label),
             "category_name": category_name,
             "receipt_id": rec.id if rec else None,
             "receipt_url": file_url_fn(rec.file_path) if rec and file_url_fn else None,
@@ -528,7 +531,7 @@ def build_payment_records(
                 "status": "paid",
                 "coach_id": None,
                 "coach_name": None,
-                "label": humanize_payment_source_label(rec.note or rec.source),
+                "label": current_category_label(db, humanize_payment_source_label(rec.note or rec.source)),
                 "receipt_id": rec.id,
                 "receipt_url": file_url_fn(rec.file_path) if file_url_fn else None,
                 "receipt_file_path": rec.file_path,

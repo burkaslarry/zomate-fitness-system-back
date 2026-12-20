@@ -260,8 +260,11 @@ from .coach_sessions import (
     build_coach_attendance_ledger_rows,
     build_coach_attendance_report_rows,
     build_coach_session_rows,
+    enrollment_display_title,
     sort_coach_attendance_ledger_rows,
 )
+from .category_display import current_category_label, backfill_category_aliases
+from .models import CourseCategoryNameAlias
 from .whatsapp_templates import count_course_checkins, seed_whatsapp_templates, get_template_body
 from .whatsapp_business import (
     dispatch_reminder,
@@ -2776,7 +2779,7 @@ def _course_checkin_pins_for_student(
         out.append(
             {
                 "course_id": enr.id,
-                "course_title": enr.title,
+                "course_title": enrollment_display_title(db, enr),
                 "branch_id": enr.branch_id,
                 "branch_name": enr.branch.name,
                 "coach_name": (enr.coach.full_name if enr.coach else None) or "—",
@@ -3483,6 +3486,9 @@ def _seed_management_defaults(db: Session) -> None:
         "1:1 Pilates 4堂",
     ]:
         category = db.query(CourseCategory).filter(CourseCategory.name == category_name).first()
+        # [F002][S001] A renamed seed category must not be recreated under its old name at boot.
+        if category is None and db.query(CourseCategoryNameAlias.id).filter_by(name=category_name).first():
+            continue
         if category is None:
             db.add(CourseCategory(name=category_name, is_active=True, is_deleted=False, created_by_role="seed"))
         else:
@@ -3863,7 +3869,7 @@ def perform_lesson_checkin(
         "lesson_balance_after": bal_after,
         "lessons_redeemed": redeem_credits,
         "checkin_id": checkin_log.id,
-        "course_title": resolved_enrollment.title if resolved_enrollment else None,
+        "course_title": enrollment_display_title(db, resolved_enrollment) if resolved_enrollment else None,
         "course_enrollment_id": resolved_enrollment.id if resolved_enrollment else None,
         "notified_coach_phone": notified_coach.phone if notified_coach else None,
     }
@@ -3938,7 +3944,7 @@ def perform_lesson_checkin(
         # Coach calendar UX：前台用 course_id／session_calendar_date 標記「已簽到扣堂」之課程格。
         "course_id": resolved_enrollment.id if resolved_enrollment else None,
         "session_calendar_date": session_day.isoformat() if resolved_enrollment else None,
-        "course_title": resolved_enrollment.title if resolved_enrollment else None,
+        "course_title": enrollment_display_title(db, resolved_enrollment) if resolved_enrollment else None,
         "branch_name": checkin_branch.name if checkin_branch else None,
     }
 
@@ -3958,7 +3964,7 @@ def perform_lesson_checkin(
                 else None
             ),
             "resolved_course_id": resolved_enrollment.id if resolved_enrollment else None,
-            "course_title": resolved_enrollment.title if resolved_enrollment else None,
+            "course_title": enrollment_display_title(db, resolved_enrollment) if resolved_enrollment else None,
             "branch_name": checkin_branch.name if checkin_branch else None,
             "branch_code": checkin_branch.code if checkin_branch else None,
         },
@@ -4027,6 +4033,7 @@ def _sync_startup() -> None:
         _migrate_duo_group_columns(db),
     ))
 
+    _boot_pass("category_display_aliases", backfill_category_aliases)
     _boot_pass("backfill_medical", lambda db: _backfill_medical_clearance_columns(db))
 
     def _blob_backfill(db) -> None:
@@ -4246,7 +4253,7 @@ def public_student_today_lessons(
             out.append(
                 {
                     "course_id": enr.id,
-                    "title": enr.title or "Course",
+                    "title": enrollment_display_title(db, enr) or "Course",
                     "coach_name": coach.full_name if coach else "—",
                     "branch_name": enr.branch.name if enr.branch else None,
                     "branch_code": enr.branch.code if enr.branch else None,
@@ -4781,14 +4788,14 @@ def _member_full_payload(
     # [F003][S005] Project actual attendance into activity history; imports are not check-ins.
     activity = [{"id": a.id, "type": a.type, "ref_id": a.ref_id,
                  "created_at": a.created_at.isoformat()} for a in logs]
-    checkins = (db.query(Attendance, CourseEnrollment.title)
+    checkins = (db.query(Attendance, CourseEnrollment)
         .outerjoin(CourseEnrollment, CourseEnrollment.id == Attendance.course_id)
         .filter(Attendance.student_id == student.id)
         .order_by(Attendance.attended_at.desc()).limit(100).all())
-    for attendance, title in checkins:
+    for attendance, course in checkins:
         activity.append({"id": -attendance.id, "type": "manual_attendance" if attendance.remarks == "admin_course_count_adjustment" else "checkin",
             "ref_id": attendance.course_id, "created_at": attendance.attended_at.isoformat(),
-            "course_title": title, "session_date": attendance.session_calendar_date.isoformat() if attendance.session_calendar_date else None})
+            "course_title": enrollment_display_title(db, course) if course else None, "session_date": attendance.session_calendar_date.isoformat() if attendance.session_calendar_date else None})
     activity.sort(key=lambda item: item["created_at"], reverse=True)
     category_prior = _category_prior_lessons_by_enrollment(db, student.id)
     return {
@@ -4818,7 +4825,7 @@ def _member_full_payload(
                     if extract_renewal_category_label(rr.remarks)
                     else f"{rr.lessons} 堂"
                 ),
-                "category_name": extract_renewal_category_label(rr.remarks),
+                "category_name": current_category_label(db, extract_renewal_category_label(rr.remarks)),
                 "lessons": rr.lessons,
                 "coach": rr.coach_name,
                 "payment_method": rr.payment_method,
@@ -7735,6 +7742,9 @@ def admin_patch_course_category(
             func.lower(CourseCategory.name) == name.lower()).first()
         if duplicate:
             raise HTTPException(status_code=409, detail="課堂類別名稱已存在。")
+        # [F002][S001] Keep old names resolvable on legacy rows without rewriting stored records.
+        if row.name != name and not db.query(CourseCategoryNameAlias.id).filter_by(category_id=row.id, name=row.name).first():
+            db.add(CourseCategoryNameAlias(category_id=row.id, name=row.name))
         row.name = name
     db.commit()
     db.refresh(row)
@@ -8290,7 +8300,7 @@ def list_audit_logs(
                 "student_id": a.student_id,
                 "student_name": st.full_name,
                 "course_id": a.course_id,
-                "course_title": enr.title if enr else None,
+                "course_title": enrollment_display_title(db, enr) if enr else None,
                 "coach_id": a.coach_id,
                 "coach_name": ch.full_name if ch else None,
                 "coach_phone": ch.phone if ch else None,
@@ -8698,9 +8708,10 @@ def admin_coach_student_follow_up(
                 "_next_dt": None,
             }
         row = by_student[sid]
-        if enr.title not in row["_course_titles"]:
-            row["_course_titles"].add(enr.title)
-            row["courses"].append(enr.title)
+        display_title = enrollment_display_title(db, enr)
+        if display_title not in row["_course_titles"]:
+            row["_course_titles"].add(display_title)
+            row["courses"].append(display_title)
         if not enr.coach_time_confirmed:
             row["next_lesson"] = "待排程"
         else:
@@ -8710,9 +8721,9 @@ def admin_coach_student_follow_up(
                     row["_next_dt"] = lesson_day
                     t0 = enr.scheduled_start.strftime("%H:%M")
                     t1 = enr.scheduled_end.strftime("%H:%M")
-                    row["next_lesson"] = f"{lesson_day.isoformat()} {t0}–{t1} · {enr.title}"
+                    row["next_lesson"] = f"{lesson_day.isoformat()} {t0}–{t1} · {display_title}"
         if pay_st != "Paid" and inst_st:
-            reminder = f"{inst_st} · {enr.title}"
+            reminder = f"{inst_st} · {display_title}"
             if row["payment_reminder"]:
                 row["payment_reminder"] = f"{row['payment_reminder']}；{reminder}"
             else:
@@ -9540,7 +9551,7 @@ def v1_reports_coach_attendance(
         ed = ""
         ctitle = ""
         if enr:
-            ctitle = enr.title or ""
+            ctitle = enrollment_display_title(db, enr) or ""
             st_d = enr.series_start_date.isoformat() if enr.series_start_date else enr.scheduled_start.date().isoformat()
             ed = enr.series_end_date.isoformat() if enr.series_end_date else enr.scheduled_end.date().isoformat()
             dur_h = max(
@@ -10875,7 +10886,7 @@ def coach_attendance_ledger(
         CoachAttendanceLedgerPackageOut(
             enrollment_id=enr.id,
             student_name=coach_student_name(enr.student) if enr.student else "",
-            course_title=enr.title,
+            course_title=enrollment_display_title(db, enr),
             branch_name=enr.branch.name if enr.branch else None,
             total_lessons=int(enr.total_lessons or 0),
             used_lessons=used_by_course.get(enr.id, 0),
@@ -11112,7 +11123,7 @@ def coach_pending_students(
                 or (enr.branch.code if enr.branch else None),
             ),
             student_phone=enr.student.phone,
-            course_title=enr.title,
+            course_title=enrollment_display_title(db, enr),
             branch_name=enr.branch.name,
             total_lessons=enr.total_lessons,
             placeholder_start=enr.scheduled_start,
@@ -11165,7 +11176,7 @@ def coach_student_payments(
                 student_name=coach_student_name(student),
                 student_phone=student.phone,
                 course_id=enr.id,
-                course_title=enr.title,
+                course_title=enrollment_display_title(db, enr),
                 payment_status=pay_st,
                 installment_status=inst_st,
                 amount_paid=paid_amt,
@@ -11487,7 +11498,7 @@ def coach_list_students(
         money_facts = package_money_facts(db, enr)
         package = CoachStudentPackageOut(
             enrollment_id=enr.id,
-            course_title=enr.title or "Course",
+            course_title=enrollment_display_title(db, enr) or "Course",
             branch_name=enr.branch.name if enr.branch else None,
             branch_code=enr.branch.code if enr.branch else None,
             total_lessons=int(total),
@@ -11617,7 +11628,8 @@ def coach_student_records(
         .limit(50)
         .all()
     )
-    title_by_id = {e.id: e.title for e in enrollments}
+    # [F002][S001] Attendance history and package cards share the current category display name.
+    title_by_id = {e.id: enrollment_display_title(db, e) for e in enrollments}
     category_prior = _category_prior_lessons_by_enrollment(db, student.id)
     categories = (
         db.query(CategoryEnrollment)
@@ -11675,7 +11687,7 @@ def coach_student_records(
         enrollments=[
             CoachStudentEnrollmentOut(
                 enrollment_id=e.id,
-                course_title=e.title,
+                course_title=enrollment_display_title(db, e),
                 branch_id=e.branch_id,
                 branch_name=e.branch.name if e.branch else None,
                 branch_code=e.branch.code if e.branch else None,
@@ -12348,7 +12360,7 @@ def coach_cancel_one_session(
         template_key="booking_cancelled",
         template_context={
             "student_name": enr.student.full_name,
-            "course_title": enr.title,
+            "course_title": enrollment_display_title(db, enr),
             "lesson_datetime": current_start.strftime("%Y-%m-%d %H:%M"),
         },
     )

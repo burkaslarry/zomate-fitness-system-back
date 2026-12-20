@@ -192,6 +192,15 @@ class CourseCategory(Base):
     coach_skills: Mapped[list["CoachSkill"]] = relationship(back_populates="course_category")
 
 
+class CourseCategoryNameAlias(Base):
+    """[F002][S001] Preserve rename history for unlinked legacy display labels."""
+
+    __tablename__ = "zomate_fs_course_category_name_aliases"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("zomate_fs_course_categories.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+
+
 class CategoryEnrollment(Base):
     """Enrollment in a dynamic course category (Phase-1 spec), distinct from ``CourseEnrollment`` (scheduled class)."""
 

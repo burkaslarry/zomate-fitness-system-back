@@ -4,6 +4,7 @@ from .enrollment_schedule import confirmed_lesson_slots
 from .models import Attendance, CourseSessionOverride
 from .timezone import utc_to_hk
 from .lesson_credits import interval_credit_hours, quantize_lesson_credits
+from .category_display import current_category_label, linked_category_name
 
 
 def course_lesson_history(db, enrollment):
@@ -35,7 +36,8 @@ def course_lesson_history(db, enrollment):
         manual = row.remarks == "admin_course_count_adjustment"
         entry.update(status="已簽到", attended_at=utc_to_hk(row.attended_at).isoformat(),
                      attendance_id=row.id, manual=manual)
-    return {"course_id": enrollment.id, "course_title": enrollment.title,
+    # [F002][S001] History uses live names while its persisted lesson records stay unchanged.
+    return {"course_id": enrollment.id, "course_title": current_category_label(db, enrollment.title, linked_category_name(db, enrollment)[0]),
             "unbooked_credits": quantize_lesson_credits(max(0, enrollment.total_lessons - scheduled_credits)),
             "total_lessons": enrollment.total_lessons,
             "lessons": [rows[day] for day in sorted(rows)]}
