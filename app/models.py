@@ -179,10 +179,12 @@ class Student(Base):
 
 
 class CourseCategory(Base):
+    """[F002][S003] Display names and configured enrollment ratios are independent."""
     __tablename__ = "zomate_fs_course_categories"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    course_ratio: Mapped[str | None] = mapped_column(String(8), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by_role: Mapped[str] = mapped_column(String(24), nullable=False, default="admin")

@@ -13,7 +13,7 @@ def _duo(db, monkeypatch):
     payer, coach, course = _checkin_data(db, opted_in=False)
     coach.phone = ""
     partner = Student(full_name="Duo Partner", phone="90001001")
-    category = CourseCategory(name="新學生一對二", is_active=True)
+    category = CourseCategory(name="Partner training", course_ratio="1:2", is_active=True)
     db.add_all([partner, category])
     db.flush()
     ledger = CategoryEnrollment(student_id=payer.id, course_category_id=category.id,

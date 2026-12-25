@@ -11,36 +11,15 @@ from sqlalchemy.orm import Session, joinedload
 from .models import CategoryEnrollment, CourseCategory, DuoGroup, Student
 from .category_display import current_category_label
 
-DUO_CATEGORY_NAMES = frozenset(
-    {
-        "新學生一對二",
-        "續會學生一對二",
-        "自帶學生一對二",
-    }
-)
-
-
 def is_duo_course_category(category: CourseCategory | None) -> bool:
-    """[F002][S003] Strict whitelist — yoga / pilates / 一對一等課種唔用 duo_group。"""
-    if category is None:
-        return False
-    name = (category.name or "").strip()
-    if name in DUO_CATEGORY_NAMES:
-        return True
-    # [F002][S003] Renaming the label must not disable a previously configured duo category.
-    from sqlalchemy.orm import object_session
-    from .models import CourseCategoryNameAlias
-    db = object_session(category)
-    return bool(db and db.query(CourseCategoryNameAlias.id).filter(
-        CourseCategoryNameAlias.category_id == category.id,
-        CourseCategoryNameAlias.name.in_(DUO_CATEGORY_NAMES),
-    ).first())
+    """[F002][S003] Enrollment behavior follows configuration, never display names."""
+    return bool(category and category.course_ratio == "1:2")
 
 
 def duo_group_for_legacy_category(
     db: Session, category_enrollment_id: int | None
 ) -> DuoGroup | None:
-    """[F002][S003] Duo group only when legacy/category ledger is a whitelisted 一對二 kind."""
+    """[F002][S003] Resolve a shared ledger only for an explicitly configured paired category."""
     if not category_enrollment_id:
         return None
     ce = (

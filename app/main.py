@@ -3470,27 +3470,28 @@ def _seed_management_defaults(db: Session) -> None:
     for doomed in ("泰拳一對一", "泰拳一對二"):
         _hard_delete_course_category_by_name(db, doomed)
 
-    for category_name in [
-        "新學生一對一",
-        "新學生一對二",
-        "續會學生一對一",
-        "續會學生一對二",
-        "自帶學生一對一",
-        "自帶學生一對二",
-        "Yoga 瑜珈",
-        "Stretching 拉伸",
-        "Pilates 普拉提",
-        "Thai Boxing",
-        "紮肚",
-        "Group Class",
-        "1:1 Pilates 4堂",
+    # [F011][S001] Seed configuration declares ratios explicitly, just like the admin form.
+    for category_name, course_ratio in [
+        ("新學生一對一", "1:1"),
+        ("新學生一對二", "1:2"),
+        ("續會學生一對一", "1:1"),
+        ("續會學生一對二", "1:2"),
+        ("自帶學生一對一", "1:1"),
+        ("自帶學生一對二", "1:2"),
+        ("Yoga 瑜珈", "1:1"),
+        ("Stretching 拉伸", "1:1"),
+        ("Pilates 普拉提", "1:1"),
+        ("Thai Boxing", "1:1"),
+        ("紮肚", "1:1"),
+        ("Group Class", "1:1"),
+        ("1:1 Pilates 4堂", "1:1"),
     ]:
         category = db.query(CourseCategory).filter(CourseCategory.name == category_name).first()
         # [F002][S001] A renamed seed category must not be recreated under its old name at boot.
         if category is None and db.query(CourseCategoryNameAlias.id).filter_by(name=category_name).first():
             continue
         if category is None:
-            db.add(CourseCategory(name=category_name, is_active=True, is_deleted=False, created_by_role="seed"))
+            db.add(CourseCategory(name=category_name, course_ratio=course_ratio, is_active=True, is_deleted=False, created_by_role="seed"))
         else:
             category.is_active = True
             category.is_deleted = False
@@ -4006,6 +4007,7 @@ def _migrate_coach_personal_block_kind(db: Session) -> None:
 def _sync_startup() -> None:
     """[F007][S002] Short DB sessions at boot so the pool stays available during Render health checks."""
     from .lesson_ledger_schema import ensure_fractional_lesson_ledger
+    from .course_category_schema import ensure_course_category_ratio
     Base.metadata.create_all(bind=engine)
 
     def _boot_pass(label: str, fn) -> None:
@@ -4031,6 +4033,7 @@ def _sync_startup() -> None:
         _migrate_user_custom_permissions(db),
         _migrate_coach_personal_block_kind(db),
         _migrate_duo_group_columns(db),
+        ensure_course_category_ratio(db),
     ))
 
     _boot_pass("category_display_aliases", backfill_category_aliases)
@@ -6137,7 +6140,7 @@ def list_course_categories_public(
         skill_ids = _coach_skill_category_ids(db, coach_id)
         q = q.filter(CourseCategory.id.in_(skill_ids))
     rows = q.order_by(CourseCategory.id.asc()).all()
-    return [{"id": c.id, "name": c.name, "is_active": c.is_active} for c in rows]
+    return [{"id": c.id, "name": c.name, "course_ratio": c.course_ratio, "is_active": c.is_active} for c in rows]
 
 
 @app.post("/api/trial-classes")
@@ -7657,6 +7660,7 @@ def admin_list_course_categories(
             "name": c.name,
             "is_active": c.is_active,
             "is_deleted": c.is_deleted,
+            "course_ratio": c.course_ratio,
             "created_by_role": c.created_by_role,
             "created_at": c.created_at.isoformat(),
         }
@@ -7670,7 +7674,11 @@ def admin_create_course_category(
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_admin_or_clerk),
 ) -> dict:
+    # [F011][S001] Parse only at save time; enrollment reads the stored ratio.
+    from .course_category_ratio import ratio_from_category_name
     name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="請輸入課堂類別名稱。")
     dup = (
         db.query(CourseCategory)
         .filter(CourseCategory.name == name, CourseCategory.is_deleted.is_(False))
@@ -7679,12 +7687,13 @@ def admin_create_course_category(
     if dup:
         raise HTTPException(status_code=409, detail="Category name already exists.")
     role = "ADMIN" if user.role == "ADMIN" else "CLERK"
-    row = CourseCategory(name=name, is_active=True, is_deleted=False, created_by_role=role.lower())
+    ratio = "1:2" if ratio_from_category_name(name) == "1:2" else (payload.course_ratio or "1:1")
+    row = CourseCategory(name=name, course_ratio=ratio, is_active=True, is_deleted=False, created_by_role=role.lower())
     db.add(row)
     db.commit()
     db.refresh(row)
     log_event("course_category_created", category_id=row.id, name=name)
-    return {"id": row.id, "name": row.name}
+    return {"id": row.id, "name": row.name, "course_ratio": row.course_ratio}
 
 
 @app.post("/api/admin/course-categories/{category_id}/hide")
@@ -7731,8 +7740,19 @@ def admin_patch_course_category(
     data = payload.model_dump(exclude_unset=True)
     if not data:
         raise HTTPException(status_code=400, detail="No fields to update.")
+    # [F011][S001] Paired notation in a saved name configures the companion requirement.
+    from .course_category_ratio import ratio_from_category_name
+    if "name" in data and ratio_from_category_name(data["name"] or "") == "1:2":
+        data["course_ratio"] = "1:2"
     if "is_active" in data and data["is_active"] is not None:
         row.is_active = bool(data["is_active"])
+    # [F011][S001] Preserve existing paired ledgers when editing category configuration.
+    if data.get("course_ratio") is not None:
+        if data["course_ratio"] != row.course_ratio and db.query(CategoryEnrollment.id).filter(
+            CategoryEnrollment.course_category_id == row.id
+        ).first():
+            raise HTTPException(status_code=409, detail="已有學生報讀，請新增另一課堂種類設定不同比例。")
+        row.course_ratio = data["course_ratio"]
     # [F002][S001] Rename the existing category, preserving every enrollment reference.
     if "name" in data:
         name = (data["name"] or "").strip()
@@ -7752,6 +7772,7 @@ def admin_patch_course_category(
     return {
         "id": row.id,
         "name": row.name,
+        "course_ratio": row.course_ratio,
         "is_active": row.is_active,
         "is_deleted": row.is_deleted,
         "created_by_role": row.created_by_role,

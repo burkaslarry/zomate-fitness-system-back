@@ -48,6 +48,7 @@ def test_history_allows_only_explicit_duo_partner():
     try:
         course_category = db.query(CourseCategory).one()
         course_category.name = "新學生一對二"
+        course_category.course_ratio = "1:2"
         partner = Student(full_name="Partner", phone="98880003")
         db.add(partner)
         db.flush()

@@ -22,7 +22,7 @@ def _register(db, monkeypatch, *, checked=True, hours=1, duo=False):
     branch = Branch(name="Test", code="TEST", address="Test", active=True)
     coach = Coach(full_name="Coach", phone="91234567", branch=branch, active=True)
     student = Student(full_name="Student", phone="92345678")
-    category = CourseCategory(name="新學生一對二" if duo else "Pilates")
+    category = CourseCategory(name="新學生一對二" if duo else "Pilates", course_ratio="1:2" if duo else "1:1")
     db.add_all([branch, coach, student, category])
     if duo:
         db.add(Student(full_name="Partner", phone="93456789"))

@@ -69,7 +69,7 @@ def test_send_payment_whatsapp_duo_student_and_coach_see_both(db_session):
     coach = Coach(full_name="Coach Fung", phone="60529291", branch=branch, active=True)
     primary = Student(full_name="Jocelyn Ho", phone="65444038", whatsapp_reminder_opt_in=True)
     partner = Student(full_name="Partner Chan", phone="91234567", whatsapp_reminder_opt_in=True)
-    cat = CourseCategory(name="新學生一對二", is_active=True)
+    cat = CourseCategory(name="新學生一對二", course_ratio="1:2", is_active=True)
     db_session.add_all([branch, coach, primary, partner, cat])
     db_session.flush()
 

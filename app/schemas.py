@@ -203,6 +203,8 @@ class CourseCategoryAdminUpdate(BaseModel):
 
     is_active: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    # [F011][S001] Null leaves the configured ratio unchanged.
+    course_ratio: Literal["1:1", "1:2"] | None = None
 
 
 class TrialClassCreate(BaseModel):
@@ -1087,7 +1089,9 @@ class CoachAttendanceLedgerOut(BaseModel):
 
 
 class CourseCategoryCreate(BaseModel):
+    """[F011][S001] Name-only admin input automatically configures paired notation."""
     name: str = Field(min_length=1, max_length=160)
+    course_ratio: Literal["1:1", "1:2"] | None = None
 
 
 class StudentCategoryEnrollmentCreate(BaseModel):

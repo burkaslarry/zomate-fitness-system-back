@@ -9,13 +9,15 @@ from app.duo_groups import is_duo_course_category, _hk_local_eight
 from app.models import CourseCategory
 
 
-def test_is_duo_course_category_names():
-  assert is_duo_course_category(CourseCategory(id=1, name="新學生一對二"))
-  assert is_duo_course_category(CourseCategory(id=2, name="續會學生一對二"))
-  assert is_duo_course_category(CourseCategory(id=4, name="自帶學生一對二"))
-  assert not is_duo_course_category(CourseCategory(id=3, name="新學生一對一"))
-  assert not is_duo_course_category(CourseCategory(id=5, name="Pilates 小班"))
-  assert not is_duo_course_category(CourseCategory(id=6, name="Yoga Flow"))
+def test_is_duo_course_category_configuration():
+  """[F002][S003] Labels never override explicit ratios, including after a rename."""
+  category = CourseCategory(id=1, name="Custom partner training", course_ratio="1:2")
+  assert is_duo_course_category(category)
+  category.name = "任意新名稱"
+  assert is_duo_course_category(category)
+  assert not is_duo_course_category(CourseCategory(name="新學生一對二", course_ratio="1:1"))
+  assert not is_duo_course_category(CourseCategory(name="1:2"))
+  assert not is_duo_course_category(None)
 
 
 @pytest.mark.parametrize(

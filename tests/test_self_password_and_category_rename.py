@@ -76,7 +76,7 @@ def test_rename_alias_chain_keeps_legacy_payment_labels_current(db_session):
 def test_renamed_duo_category_retains_duo_behavior(db_session):
     """[F002][S003] Label changes cannot turn a shared duo package into an individual package."""
     from app.duo_groups import is_duo_course_category
-    category = CourseCategory(name="新學生一對二", created_by_role="admin")
+    category = CourseCategory(name="新學生一對二", course_ratio="1:2", created_by_role="admin")
     db_session.add(category)
     db_session.commit()
     main.admin_patch_course_category(category.id, CourseCategoryAdminUpdate(name="新1:2"), db_session, SimpleNamespace(role="ADMIN"))

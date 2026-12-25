@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+`[F002][S003][F011][S001]` Quick start: deploy the API first. Startup adds `course_ratio` and backfills unset legacy categories from names, aliases and duo links. Name-only create/rename recognizes `1:2` / 一對二 at save time; enrollment reads only the persisted ratio. `1:20` is not paired. Existing enrollment prevents changing a category's ratio; removing paired wording preserves its existing ratio.
+快速開始：先部署 API；啟動新增比例，僅為未設定舊種類按名稱、別名及雙人關聯補值。新增／改名含 `1:2` 或「一對二」自動保存比例；報名只讀已存比例，`1:20` 不會誤判。已有報名不可轉換比例；移除雙人字眼仍保留原比例。
+
+`[F007][S002]` CVE-2026-137940: Pillow is pinned to official upstream fix `f1d7ae17507a9131ee5f7599dd045a6ef4d40e08` until a patched stable release is available. Docker installs compiler/JPEG/zlib build dependencies. `tests/test_pillow_security.py` verifies both overflow operations in a child process. Pillow 鎖定官方修補 commit，等待穩定修補版；測試驗證除法及餘數不會令程序崩潰。
+
 `[F002][S001]` Category rename history preserves aliases; startup recovers aliases from explicit same-student package links. Admin payments, installments, student rosters/history and duo cards use current names; seed startup no longer recreates renamed categories. Existing financial records, package titles and sent messages are not rewritten. 類別改名保留別名，啟動時按明確套票關聯補回舊名對照，統一付款、分期、學生及雙人套票顯示；不改交易或已發訊息。
 
 `[F002][S001]` Live coach calendar, package cards, pending bookings, payment overview and attendance history resolve current category names through the persisted category-enrollment link before title/skill fallbacks. Historical stored package titles and sent messages are untouched. 教練日曆、套票、待排程、收費及出勤顯示先按既有類別關聯取最新名稱，不改歷史套票標題或已發訊息。
