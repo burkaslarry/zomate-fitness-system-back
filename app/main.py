@@ -5553,7 +5553,8 @@ def auth_login(payload: LoginInput, db: Session = Depends(get_db)) -> LoginSessi
     auth_session = AuthSession(
         token=token,
         user_id=user.id,
-        expires_at=datetime.utcnow() + timedelta(hours=12),
+        # [F007][S001] Fixed 30-day lifetime; activity does not renew existing sessions.
+        expires_at=datetime.utcnow() + timedelta(days=30),
     )
     db.add(auth_session)
     db.commit()

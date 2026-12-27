@@ -1,5 +1,7 @@
 # Zomate Fitness Backend
 
+`[F007][S001]` Quick start: new staff logins expire 30 days after login (fixed, not sliding). Log in again after this update to receive the longer lifetime; existing sessions retain their expiry. Logout, account disabling and session revocation remain enforced. 快速開始：職員新登入固定有效 30 日，不隨使用續期；更新後重新登入先套用，現有登入到期時間不變。登出、停用及撤銷登入仍然生效。
+
 `[F004][S002]` Coach payment rows suppress category-plan mirrors only via same-student explicit course-ledger links; legacy shells use the plan upload route. `is_installment` drives payment-mode chips. 教練付款按明確課程關聯去重，舊課程保留分期上載；不同報名及無關類別不合併。
 
 `[F003][S009]` Admin rescheduling/cancellation is exempt from the 24-hour notice window, including past unchecked lessons. Attendance locks and assigned-course validation remain. 管理員改期／取消不受提前 24 小時限制；已簽到保護及課程驗證不變。
