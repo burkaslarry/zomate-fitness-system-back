@@ -97,7 +97,7 @@ def test_reschedule_one_lesson_preserves_lesson_number_and_pin() -> None:
     assert moved["checkin_pin"] == "10192"
 
 
-@pytest.mark.parametrize("role", ["COACH", "ADMIN", "CLERK"])
+@pytest.mark.parametrize("role", ["COACH", "ADMIN", "MASTER_ADMIN", "CLERK"])
 def test_past_proxy_cancel_preserves_package_and_audits_actor(monkeypatch, role):
     """[F003][S009] Exercise actual cancellation after end, with notifications stubbed locally."""
     db, coach, enrollment = _series_fixture()
@@ -125,7 +125,7 @@ def test_past_proxy_cancel_preserves_package_and_audits_actor(monkeypatch, role)
     db.close()
 
 
-@pytest.mark.parametrize("role", ["COACH", "ADMIN"])
+@pytest.mark.parametrize("role", ["COACH", "ADMIN", "MASTER_ADMIN"])
 def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch, role):
     """[F003][S009] Expired bookings do not let another coach cancel or undo consumed attendance."""
     db, coach, enrollment = _series_fixture()
@@ -147,7 +147,8 @@ def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch, rol
 
 
 @pytest.mark.parametrize("cancellation", [False, True])
-def test_admin_has_no_change_notice_window(monkeypatch, cancellation):
+@pytest.mark.parametrize("role", ["ADMIN", "MASTER_ADMIN"])
+def test_admin_has_no_change_notice_window(monkeypatch, cancellation, role):
     """[F003][S009] Admin can manage December 13 bookings after that date."""
     monkeypatch.setattr(main, "_session_policy_now", lambda: datetime(2026, 12, 27, 12))
-    main._assert_change_notice(datetime(2026, 12, 13, 14), actor_role="ADMIN", cancellation=cancellation)
+    main._assert_change_notice(datetime(2026, 12, 13, 14), actor_role=role, cancellation=cancellation)

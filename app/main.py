@@ -1208,7 +1208,7 @@ def _assert_change_notice(start: datetime, *, actor_role: str | None = None, can
     Admin changes have no notice window; coach and clerk rescheduling retain existing rules.
     """
     # [F003][S009] Proxy cancellation corrects forgotten bookings without changing consumed lessons.
-    if (actor_role or "").upper() == "ADMIN":
+    if (actor_role or "").upper() in {"ADMIN", "MASTER_ADMIN"}:
         return
     if cancellation and (actor_role or "").upper() in {"COACH", "ADMIN", "CLERK"}:
         return
@@ -12273,7 +12273,7 @@ def _require_enrollment_session(
     # [F003][S009] Staff proxy actions resolve the assigned coach from the persisted booking.
     # Coach identities still resolve from their login; explicit conflicting IDs stay forbidden.
     cid = _resolve_coach_id_param(
-        db, user, enr.coach_id if coach_id is None and user.role in {"ADMIN", "CLERK"} else coach_id
+        db, user, enr.coach_id if coach_id is None and user.role in {"ADMIN", "MASTER_ADMIN", "CLERK"} else coach_id
     )
     if enr.coach_id != cid:
         raise HTTPException(status_code=403, detail="This class is not assigned to this coach.")

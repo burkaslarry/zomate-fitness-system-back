@@ -124,7 +124,7 @@ def test_reschedule_notices_still_enforced(monkeypatch):
         main._assert_initial_staff_booking(datetime(2026, 10, 23, 14), datetime(2026, 10, 23, 15, 5))
 
 
-@pytest.mark.parametrize("role", ["COACH", "ADMIN", "CLERK"])
+@pytest.mark.parametrize("role", ["COACH", "ADMIN", "MASTER_ADMIN", "CLERK"])
 @pytest.mark.parametrize("seconds", [61, 60, 59, 0, -60, -86400])
 def test_staff_single_cancellation_allows_past_bookings(monkeypatch, seconds, role):
     """[F003][S009] Authorized staff may cancel an unchecked booking even after its end."""

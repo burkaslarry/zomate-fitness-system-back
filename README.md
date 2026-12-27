@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+`[F003][S009]` Master-admin single-session cancellations share the admin notice-window
+exemption, including past unchecked lessons. Omitted coach IDs resolve from the booking
+for Master staff as well. Attendance and coach-ownership locks remain enforced.
+Master 帳戶取消過期未簽到課堂不受 24 小時限制；只取消所選一堂，保留簽到及權限保護。
+
 `[F007][S001]` Quick start: new staff logins expire 30 days after login (fixed, not sliding). Log in again after this update to receive the longer lifetime; existing sessions retain their expiry. Logout, account disabling and session revocation remain enforced. 快速開始：職員新登入固定有效 30 日，不隨使用續期；更新後重新登入先套用，現有登入到期時間不變。登出、停用及撤銷登入仍然生效。
 
 `[F004][S002]` Coach payment rows suppress category-plan mirrors only via same-student explicit course-ledger links; legacy shells use the plan upload route. `is_installment` drives payment-mode chips. 教練付款按明確課程關聯去重，舊課程保留分期上載；不同報名及無關類別不合併。
