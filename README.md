@@ -1,5 +1,7 @@
 # Zomate Fitness Backend
 
+`[F004][S002]` Coach payment rows suppress category-plan mirrors only via same-student explicit course-ledger links; legacy shells use the plan upload route. `is_installment` drives payment-mode chips. 教練付款按明確課程關聯去重，舊課程保留分期上載；不同報名及無關類別不合併。
+
 `[F003][S009]` Admin rescheduling/cancellation is exempt from the 24-hour notice window, including past unchecked lessons. Attendance locks and assigned-course validation remain. 管理員改期／取消不受提前 24 小時限制；已簽到保護及課程驗證不變。
 
 `[F004][S002]` Coach student payments expose `amount_to_collect`, `amount_pending_confirmation` and `amount_outstanding` per course/category plan. Uploaded evidence stays separate from confirmed payment; unknown periods return null rather than zero. 教練付款 API 按課程／分期計尚欠金額，待確認證明不重複收款；未知金額不當零。

@@ -11203,6 +11203,7 @@ def coach_student_payments(
                 course_title=enrollment_display_title(db, enr),
                 payment_status=pay_st,
                 installment_status=inst_st,
+                is_installment=len(parse_segment_pins_json(enr.segment_pins_json)) > 1,
                 amount_paid=paid_amt,
                 amount_total=total_amt,
                 **course_collection_amounts(enr),
@@ -11239,6 +11240,14 @@ def coach_student_payments(
             periods = sorted(plan.payments or [], key=lambda p: p.installment_no)
             if not periods:
                 continue
+            # [F004][S002] Merge only an explicit same-student ledger link, never matching display names.
+            linked = [course for course in rows if course.student_id == student.id
+                      and course.legacy_category_enrollment_id == enrollment.id]
+            if any(not course_payment_state(course).get("legacy_category") for course in linked):
+                continue
+            # [F004][S002] Legacy scheduling shells have no sale of their own; retain the plan's upload route.
+            linked_ids = {course.id for course in linked}
+            out = [row for row in out if row.course_id not in linked_ids]
             paid_periods = [p for p in periods if p.paid_at is not None]
             unpaid_periods = [p for p in periods if p.paid_at is None]
             total_n = len(periods)
@@ -11249,10 +11258,9 @@ def coach_student_payments(
                     student_id=student.id,
                     student_name=coach_student_name(student),
                     student_phone=student.phone,
-                    course_id=0,
-                    course_title=(
-                        f"{enrollment.course_category.name if enrollment.course_category else '課程種類'} · 分期"
-                    ),
+                    course_id=linked[0].id if len(linked) == 1 else 0,
+                    course_title=enrollment.course_category.name if enrollment.course_category else '課程種類',
+                    is_installment=len(periods) > 1,
                     payment_status="Paid" if not unpaid_periods else "Pending",
                     installment_status=inst_label,
                     amount_paid=round(sum(float(p.amount or 0) for p in paid_periods), 2),

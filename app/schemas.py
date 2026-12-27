@@ -594,6 +594,7 @@ class CoachStudentPaymentOut(BaseModel):
     course_title: str
     payment_status: str
     installment_status: str
+    is_installment: bool = False
     amount_paid: float | None = None
     amount_total: float | None = None
     # [F004][S002] Separate uncollected money from uploaded evidence awaiting approval.
