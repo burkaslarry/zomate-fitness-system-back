@@ -59,14 +59,22 @@ def _course_periods(enr, paid_at_by_receipt: dict[int, str]) -> list[dict]:
         if no < 1:
             continue
         paid = _segment_paid(segment)
-        receipt_id = (payments.get(f"installment:{no}") or {}).get("receipt_id")
+        # [F004][S008] Confirmed partial payments count as money received, not as a fully paid period.
+        payment = payments.get(f"installment:{no}") or {}
+        expected = _as_float(segment.get("amount_hkd"))
+        received = _as_float(payment.get("amount"))
+        received = max(0, received) if received is not None else ((expected or 0) if paid else 0)
+        receipt_id = payment.get("receipt_id")
         pending_entry = pending.get(str(no)) or (pending.get("full") if no == 1 else None)
         periods.append(
             {
                 "installment_no": no,
                 "amount": _as_float(segment.get("amount_hkd")),
                 "paid": paid,
-                "paid_at": paid_at_by_receipt.get(int(receipt_id)) if receipt_id else None,
+                "received_amount": received,
+                "outstanding_amount": max(0, expected - received) if expected is not None else None,
+                "partially_paid": not paid and received > 0,
+                "paid_at": payment.get("paid_at") or (paid_at_by_receipt.get(int(receipt_id)) if receipt_id else None),
                 "due_date": None,
                 "lesson_from": segment.get("lesson_from"),
                 "lesson_to": segment.get("lesson_to"),
@@ -102,8 +110,8 @@ def _summarize_row(row: dict) -> dict:
     periods = row["periods"]
     paid_periods = [p for p in periods if p["paid"]]
     unpaid_periods = [p for p in periods if not p["paid"]]
-    paid_amount = sum(p["amount"] or 0 for p in paid_periods)
-    outstanding = sum(p["amount"] or 0 for p in unpaid_periods)
+    paid_amount = sum(p.get("received_amount", (p["amount"] or 0) if p["paid"] else 0) or 0 for p in periods)
+    outstanding = sum(p.get("outstanding_amount", (p["amount"] or 0) if not p["paid"] else 0) or 0 for p in periods)
     has_amounts = any(p["amount"] is not None for p in periods)
     total_amount = paid_amount + outstanding if has_amounts else None
     next_period = min(unpaid_periods, key=lambda p: p["installment_no"]) if unpaid_periods else None
@@ -187,6 +195,7 @@ def build_installment_ledger(db: Session, *, student_id: int | None = None) -> l
                 paid_at_by_receipt[receipt.id] = receipt.created_at.isoformat()
 
     rows: list[dict] = []
+    mirrored_periods: dict[tuple[int, int], list[list[dict]]] = {}
     for enr in courses:
         periods = _course_periods(enr, paid_at_by_receipt)
         if len(periods) < 2:
@@ -195,6 +204,11 @@ def build_installment_ledger(db: Session, *, student_id: int | None = None) -> l
         student = enr.student
         if student is None or student.id in deleted_student_ids:
             continue
+        # [F004][S008] Suppress only the exact same-student linked mirror, never by name alone.
+        if enr.legacy_category_enrollment_id:
+            linked = db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
+            if linked is not None and linked.student_id == student.id:
+                mirrored_periods.setdefault((student.id, linked.id), []).append(periods)
         rows.append(
             _summarize_row(
                 {
@@ -233,6 +247,20 @@ def build_installment_ledger(db: Session, *, student_id: int | None = None) -> l
         if enrollment is None or enrollment.student is None:
             continue
         if enrollment.student_id in deleted_student_ids:
+            continue
+        # [F004][S008] Zero-value historical mirrors may already carry a paid date.
+        # Hide only a unique explicit course link with matching period numbers/paid flags,
+        # or a completely blank placeholder. Keep proofs and conflicting payment facts visible.
+        candidates = mirrored_periods.get((enrollment.student_id, enrollment.id), [])
+        course_periods = candidates[0] if len(candidates) == 1 else []
+        paid_flags_match = bool(course_periods) and {
+            p["installment_no"]: p["paid"] for p in course_periods
+        } == {p["installment_no"]: p["paid"] for p in _category_periods(plan)}
+        if len(candidates) == 1 and all(
+            not pay.proof_receipt_id and not pay.amount
+            and (not pay.paid_at or paid_flags_match)
+            for pay in plan.payments or []
+        ):
             continue
         periods = _category_periods(plan)
         if not periods:

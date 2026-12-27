@@ -1,0 +1,4 @@
+No known vulnerabilities found
+Name   Skip Reason
+------ ---------------------------------------------------------------------------
+pillow Dependency not found on PyPI and could not be audited: pillow (13.1.0.dev0)
