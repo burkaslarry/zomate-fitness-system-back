@@ -1205,9 +1205,11 @@ def _assert_initial_staff_booking(start: datetime, end: datetime) -> None:
 def _assert_change_notice(start: datetime, *, actor_role: str | None = None, cancellation: bool = False) -> None:
     """[F003][S004]
     Staff may cancel an unchecked single lesson after its start/end; ownership and attendance locks apply upstream.
-    Rescheduling retains the coach-before-start and staff-24h rules.
+    Admin changes have no notice window; coach and clerk rescheduling retain existing rules.
     """
     # [F003][S009] Proxy cancellation corrects forgotten bookings without changing consumed lessons.
+    if (actor_role or "").upper() == "ADMIN":
+        return
     if cancellation and (actor_role or "").upper() in {"COACH", "ADMIN", "CLERK"}:
         return
     now = _session_policy_now()
@@ -11160,6 +11162,7 @@ def coach_student_payments(
     user: AppUser = Depends(require_staff_for_coach_routes),
 ) -> list[CoachStudentPaymentOut]:
     """[F003][S003]/[F004][S002] Payment overview; unpaid_installment_nos for 第N期 upload buttons."""
+    from .coach_payment_amounts import course_collection_amounts, category_collection_amounts
     cid = _resolve_coach_id_param(db, user, coach_id)
     deleted_e = _deleted_course_enrollment_ids()
     deleted_s = select(DeletedRecord.entity_id).where(DeletedRecord.entity_type == "students")
@@ -11202,6 +11205,7 @@ def coach_student_payments(
                 installment_status=inst_st,
                 amount_paid=paid_amt,
                 amount_total=total_amt,
+                **course_collection_amounts(enr),
                 next_installment_no=next_inst,
                 next_reminder_lesson=next_reminder,
                 unpaid_installment_nos=unpaid_nos,
@@ -11253,6 +11257,7 @@ def coach_student_payments(
                     installment_status=inst_label,
                     amount_paid=round(sum(float(p.amount or 0) for p in paid_periods), 2),
                     amount_total=round(sum(float(p.amount or 0) for p in periods), 2),
+                    **category_collection_amounts(plan),
                     next_installment_no=(
                         unpaid_periods[0].installment_no if unpaid_periods else None
                     ),
@@ -11297,6 +11302,9 @@ def coach_student_payments(
                 installment_status="待補收據",
                 amount_paid=float(rr.amount) if rr.amount is not None else None,
                 amount_total=float(rr.amount) if rr.amount is not None else None,
+                amount_outstanding=0,
+                amount_to_collect=0,
+                amount_pending_confirmation=0,
                 next_installment_no=None,
                 next_reminder_lesson=None,
                 signature_image_url=_signature_image_for_member(student),

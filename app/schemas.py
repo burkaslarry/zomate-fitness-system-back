@@ -596,6 +596,10 @@ class CoachStudentPaymentOut(BaseModel):
     installment_status: str
     amount_paid: float | None = None
     amount_total: float | None = None
+    # [F004][S002] Separate uncollected money from uploaded evidence awaiting approval.
+    amount_outstanding: float | None = None
+    amount_to_collect: float | None = None
+    amount_pending_confirmation: float | None = None
     next_installment_no: int | None = None
     next_reminder_lesson: int | None = None
     # [F004][S002] All unpaid tranche numbers so coach UI can offer 第2／第3期 upload buttons.

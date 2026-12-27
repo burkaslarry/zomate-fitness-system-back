@@ -1,5 +1,9 @@
 # Zomate Fitness Backend
 
+`[F003][S009]` Admin rescheduling/cancellation is exempt from the 24-hour notice window, including past unchecked lessons. Attendance locks and assigned-course validation remain. 管理員改期／取消不受提前 24 小時限制；已簽到保護及課程驗證不變。
+
+`[F004][S002]` Coach student payments expose `amount_to_collect`, `amount_pending_confirmation` and `amount_outstanding` per course/category plan. Uploaded evidence stays separate from confirmed payment; unknown periods return null rather than zero. 教練付款 API 按課程／分期計尚欠金額，待確認證明不重複收款；未知金額不當零。
+
 `[F002][S003][F011][S001]` Quick start: deploy the API first. Startup adds `course_ratio` and backfills unset legacy categories from names, aliases and duo links. Name-only create/rename recognizes `1:2` / 一對二 at save time; enrollment reads only the persisted ratio. `1:20` is not paired. Existing enrollment prevents changing a category's ratio; removing paired wording preserves its existing ratio.
 快速開始：先部署 API；啟動新增比例，僅為未設定舊種類按名稱、別名及雙人關聯補值。新增／改名含 `1:2` 或「一對二」自動保存比例；報名只讀已存比例，`1:20` 不會誤判。已有報名不可轉換比例；移除雙人字眼仍保留原比例。
 

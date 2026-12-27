@@ -125,7 +125,8 @@ def test_past_proxy_cancel_preserves_package_and_audits_actor(monkeypatch, role)
     db.close()
 
 
-def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch):
+@pytest.mark.parametrize("role", ["COACH", "ADMIN"])
+def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch, role):
     """[F003][S009] Expired bookings do not let another coach cancel or undo consumed attendance."""
     db, coach, enrollment = _series_fixture()
     monkeypatch.setattr(main, "_session_policy_now", lambda: datetime(2026, 10, 6, 12))
@@ -134,6 +135,7 @@ def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch):
         main.coach_cancel_one_session(enrollment.id, date(2026, 10, 5), main.CoachSessionCancelBody(), db, user)
     assert denied.value.status_code == 403
     user.coach_id = coach.id
+    user.role = role
     db.add(Attendance(student_id=enrollment.student_id, course_id=enrollment.id,
         coach_id=coach.id, session_calendar_date=date(2026, 10, 5), attended_at=datetime(2026, 10, 5, 10)))
     db.commit()
@@ -142,3 +144,10 @@ def test_past_proxy_cancel_keeps_attendance_and_ownership_locks(monkeypatch):
     assert locked.value.status_code == 409
     assert db.query(CourseSessionOverride).filter_by(action="cancelled").count() == 0
     db.close()
+
+
+@pytest.mark.parametrize("cancellation", [False, True])
+def test_admin_has_no_change_notice_window(monkeypatch, cancellation):
+    """[F003][S009] Admin can manage December 13 bookings after that date."""
+    monkeypatch.setattr(main, "_session_policy_now", lambda: datetime(2026, 12, 27, 12))
+    main._assert_change_notice(datetime(2026, 12, 13, 14), actor_role="ADMIN", cancellation=cancellation)
