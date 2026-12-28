@@ -376,7 +376,12 @@ async def reject_oversized_body(request: Request, call_next):
                 status_code=413,
                 content={"error": "payload_too_large", "message": "上載內容過大（上限 100MB）。", "details": None},
             )
-    return await call_next(request)
+    response = await call_next(request)
+    # [F005][S003] Successful mutation responses follow committed business writes; reads never trigger alerts.
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and 200 <= response.status_code < 300:
+        from .admin_payment_alerts import signal_payment_alert
+        signal_payment_alert(request.app)
+    return response
 
 UPLOADS_DIR = settings.uploads_dir.resolve()
 ACTIVE_MEMBER_DAYS = settings.active_member_days
@@ -4082,7 +4087,8 @@ async def _startup_keepalive_and_db() -> None:
     await loop.run_in_executor(None, _sync_startup)
     # [F005][S003] Count alerts run independently of dashboard refreshes; durable DB claim prevents duplicates.
     from .admin_payment_alerts import payment_alert_loop
-    app.state._payment_alert_task = asyncio.create_task(payment_alert_loop())
+    app.state._payment_alert_wakeup = asyncio.Event()
+    app.state._payment_alert_task = asyncio.create_task(payment_alert_loop(app.state._payment_alert_wakeup))
     if os.environ.get("AGENT_DEBUG", "").lower() in ("1", "true", "yes"):
         paths = [getattr(r, "path", "") for r in app.routes if getattr(r, "path", None)]
         _agent_dbg(

@@ -1,7 +1,7 @@
 """[F005][S003] Durable count-increase alerts using the dashboard's pending-payment projection."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy.exc import IntegrityError
 
@@ -26,10 +26,6 @@ def check_pending_payment_alert(db, *, coach_id=None, client=None, now=None):
     # [F005][S003] Lock before reading the count so concurrent workers cannot send the same increase.
     state = db.query(AdminPaymentAlertState).filter_by(id=1).with_for_update().first()
     now = now or datetime.utcnow()
-    # [F005][S003] Persist the 24-hour comparison window across restarts and concurrent workers.
-    if state and state.checked_at and now < state.checked_at + timedelta(hours=24):
-        db.commit()
-        return "not_due"
     rows = build_payment_records(db, status="pending_confirmation")
     ids = sorted({row["id"] for row in rows})
     if state is None:
@@ -45,12 +41,21 @@ def check_pending_payment_alert(db, *, coach_id=None, client=None, now=None):
     if len(ids) <= len(previous):
         db.commit()
         return "unchanged"
+    # [F005][S003] A previously claimed payment cannot notify twice, even if removed and resubmitted.
+    claimed_ids = set()
+    for (saved_payload,) in db.query(WhatsAppDispatch.payload).filter(WhatsAppDispatch.payload["name"].as_string() == TEMPLATE).all():
+        if saved_payload.get("name") == TEMPLATE:
+            claimed_ids.update(saved_payload.get("record_ids", []))
+    new_ids = set(ids) - previous - claimed_ids
+    if not new_ids:
+        db.commit()
+        return "unchanged"
     name = coach.full_name
     message = f"你好，{name}。現正有 待確認付款{len(ids)} 筆\n\n請登入管理員後台查看及處理。如已處理，請以後台最新狀態為準。"
     log = WhatsAppLog(student_id=rows[0]["student_id"], recipient=normalize_whatsapp_phone(coach.phone), message=message)
     db.add(log)
     db.flush()
-    payload = {"name": TEMPLATE, "language": settings.whatsapp_default_language, "parameters": [name, str(len(ids))]}
+    payload = {"name": TEMPLATE, "language": settings.whatsapp_default_language, "parameters": [name, str(len(ids))], "record_ids": sorted(new_ids)}
     dispatch = WhatsAppDispatch(log_id=log.id, payload=payload, retry_state="sending")
     db.add(dispatch)
     db.commit()
@@ -76,11 +81,22 @@ def payment_alert_tick():
         return check_pending_payment_alert(db)
 
 
-async def payment_alert_loop():
-    """[F005][S003] Server-side monitoring works even when nobody opens the dashboard."""
+def signal_payment_alert(app):
+    """[F005][S003] Wake the startup-owned worker; no network I/O or task per request."""
+    wakeup = getattr(app.state, "_payment_alert_wakeup", None)
+    if wakeup is not None:
+        wakeup.set()
+
+
+async def payment_alert_loop(wakeup):
+    """[F005][S003] Successful writes wake an immediate check; daily reconciliation catches missed signals."""
     while True:
+        wakeup.clear()
         try:
             await asyncio.to_thread(payment_alert_tick)
         except Exception:
             log_event("[F005][S003] admin_payment_alert_tick_failed")
-        await asyncio.sleep(30)
+        try:
+            await asyncio.wait_for(wakeup.wait(), timeout=86400)
+        except asyncio.TimeoutError:
+            pass
