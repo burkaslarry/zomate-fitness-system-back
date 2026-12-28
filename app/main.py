@@ -4278,15 +4278,8 @@ def public_student_today_lessons(
 
 @app.websocket("/ws/checkins")
 async def websocket_checkins(websocket: WebSocket) -> None:
-    await manager.connect(websocket)
-    try:
-        await websocket.send_text(
-            json.dumps({"event": "connected", "message": "Realtime check-in stream connected"})
-        )
-        while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        manager.disconnect(websocket)
+    """[F003][S001] Retired public stream must never disclose other students' attendance or balances."""
+    await websocket.close(code=1008)
 
 
 # [F001][S001]
