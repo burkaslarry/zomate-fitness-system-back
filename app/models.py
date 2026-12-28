@@ -432,6 +432,16 @@ class WhatsAppLog(Base):
     student: Mapped["Student"] = relationship(back_populates="whatsapp_logs")
 
 
+class AdminPaymentAlertState(Base):
+    """[F005][S003] Singleton snapshot serializes payment-count alerts across workers/restarts."""
+
+    __tablename__ = "zomate_fs_admin_payment_alert_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pending_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class WhatsAppDispatch(Base):
     """[F005][S004] Original template payload and durable manual retry claim per log."""
 

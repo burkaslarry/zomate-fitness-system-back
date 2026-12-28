@@ -5,6 +5,11 @@ exemption, including past unchecked lessons. Omitted coach IDs resolve from the 
 for Master staff as well. Attendance and coach-ownership locks remain enforced.
 Master 帳戶取消過期未簽到課堂不受 24 小時限制；只取消所選一堂，保留簽到及權限保護。
 
+`[F005][S003]` Admin payment alerts: configure `ADMIN_PAYMENT_ALERT_COACH_ID` to the verified Fung Lo coach id; existing WhatsApp credentials/language apply. A 30-second scheduler checks whether the persisted 24-hour comparison is due. First run establishes a silent baseline; after each 24-hour interval only an increased dashboard pending-confirmation count sends `zomate_admin_await_payment_process` with coach name and current count. Decreases/refreshes/restarts do not resend. Claims persist before provider calls; failures are visible in WhatsApp logs and require manual review/retry (uncertain sends remain locked). No recipient is guessed from a name or demo phone.
+
+`[F005][S003]` 每 24 小時比較首頁「待 Admin 確認付款」數字；比上次每日快照上升先發送指定範本。首次建立基準不發送，重啟保留時間及數字；不是每 30 秒發訊息。服務必須保持運行；停機後於恢復時補做一次比較，不虛構停機期間的每日數字。
+快速開始：設定已核實 Fung Lo 教練 ID 至 `ADMIN_PAYMENT_ALERT_COACH_ID`；沿用 WhatsApp 憑證及語言。每 30 秒監察 dashboard 同一待確認資料，首次只建基準；新增且筆數增加先發送，參數為教練姓名及現時筆數。減少、刷新、重啟不重複；失敗留紀錄供人工核對，未確定結果不自動重發。不會按名稱猜收件人。
+
 `[F007][S001]` Quick start: new staff logins expire 30 days after login (fixed, not sliding). Log in again after this update to receive the longer lifetime; existing sessions retain their expiry. Logout, account disabling and session revocation remain enforced. 快速開始：職員新登入固定有效 30 日，不隨使用續期；更新後重新登入先套用，現有登入到期時間不變。登出、停用及撤銷登入仍然生效。
 
 `[F004][S002]` Coach payment rows suppress category-plan mirrors only via same-student explicit course-ledger links; legacy shells use the plan upload route. `is_installment` drives payment-mode chips. 教練付款按明確課程關聯去重，舊課程保留分期上載；不同報名及無關類別不合併。

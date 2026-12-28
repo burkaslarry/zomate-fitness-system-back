@@ -4080,6 +4080,9 @@ async def _startup_keepalive_and_db() -> None:
     log_event("startup_begin")
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _sync_startup)
+    # [F005][S003] Count alerts run independently of dashboard refreshes; durable DB claim prevents duplicates.
+    from .admin_payment_alerts import payment_alert_loop
+    app.state._payment_alert_task = asyncio.create_task(payment_alert_loop())
     if os.environ.get("AGENT_DEBUG", "").lower() in ("1", "true", "yes"):
         paths = [getattr(r, "path", "") for r in app.routes if getattr(r, "path", None)]
         _agent_dbg(
@@ -4097,6 +4100,14 @@ async def _startup_keepalive_and_db() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown_keepalive() -> None:
+    # [F005][S003] Cancel the alert monitor without interrupting payment request transactions.
+    alert_task = getattr(app.state, "_payment_alert_task", None)
+    if alert_task:
+        alert_task.cancel()
+        try:
+            await alert_task
+        except asyncio.CancelledError:
+            pass
     task = getattr(app.state, "_keepalive_task", None)
     stop = getattr(app.state, "_keepalive_stop", None)
     if task and stop:

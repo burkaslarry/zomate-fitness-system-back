@@ -45,6 +45,8 @@ class Settings(BaseSettings):
 
     # [F005][S003] WhatsApp Business API (Meta Cloud API) — see docs/WHATSAPP_BUSINESS_API_TODO.md
     whatsapp_enabled: bool = Field(default=False, alias="WHATSAPP_ENABLED")
+    # [F005][S003] Explicit recipient prevents guessing between similarly named coaches/demo data.
+    admin_payment_alert_coach_id: int | None = Field(default=None, alias="ADMIN_PAYMENT_ALERT_COACH_ID")
     whatsapp_access_token: str = Field(default="", alias="WHATSAPP_ACCESS_TOKEN")
     whatsapp_phone_number_id: str = Field(default="", alias="WHATSAPP_PHONE_NUMBER_ID")
     whatsapp_business_account_id: str = Field(default="", alias="WHATSAPP_BUSINESS_ACCOUNT_ID")
