@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+`[F004][S002]` Later coach installment proofs require a valid collection branch and
+payment method. Store branch on the receipt (nullable for legacy records), never on
+the student/course; payment projections display the proof's collection metadata.
+教練提交第二期及之後付款證明須填分店及付款方法；每筆收據獨立保存，舊紀錄兼容。
+
 `[F008][S002]` Schedule query optimization: batch category links/aliases, overrides and
 attendance per coach request; reuse confirmed slots and redeemed credits, and calculate
 historical package totals once per displayed course. SQL date pruning includes scheduled

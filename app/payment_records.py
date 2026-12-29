@@ -90,6 +90,9 @@ def _index_course_links_by_renewal(db: Session, student_ids: list[int]) -> dict[
             except (TypeError, ValueError, json.JSONDecodeError):
                 pass
         by_renewal[renewal_id] = {
+            # [F004][S002] Current installment evidence supplies its own collection metadata.
+            "receipt_id": ((pending.get(str(installment_no)) or pending.get("full") or pending.get("unassigned") or {})
+                           if pending else (payments.get(f"installment:{installment_no}") or payments.get("full") or {})).get("receipt_id"),
             "category_id": linked_category_name(db, enr)[0],
             "course_enrollment_id": enr.id,
             "student_id": enr.student_id,
@@ -438,6 +441,8 @@ def _build_payment_records(
         .all()
     )
     receipt_ids = {r.receipt_id for r in renewals if r.receipt_id}
+    # [F004][S002] Batch current course evidence together with original renewal receipts.
+    receipt_ids.update(link["receipt_id"] for link in course_by_renewal.values() if link.get("receipt_id"))
     receipt_map: dict[int, Receipt] = {}
     if receipt_ids:
         for rec in db.query(Receipt).filter(Receipt.id.in_(receipt_ids), ~Receipt.id.in_(deleted_receipt_ids)).all():
@@ -460,6 +465,10 @@ def _build_payment_records(
         course_link = course_by_renewal.get(rr.id)
         if course_link and course_link["student_id"] != st.id:
             course_link = None
+        if course_link and course_link.get("receipt_id"):
+            evidence = receipt_map.get(course_link["receipt_id"])
+            if evidence and evidence.student_id == st.id:
+                rec = evidence
         # [F004][S002] Receipt upload ≠ Admin confirm — pending course funds stay 待確認.
         if course_link and course_link.get("has_pending"):
             rec_status: PaymentRecordStatus = "pending_confirmation"
@@ -479,7 +488,7 @@ def _build_payment_records(
         if original_category and category_name and course_link and course_link.get("category_id"):
             payment_label = payment_label.replace(original_category, category_name)
         resolved_branch = (
-            rr.branch_id
+            (rec.branch_id if rec else None) or rr.branch_id
             or (course_link.get("branch_id") if course_link else None)
             or st.branch_id
         )
@@ -491,7 +500,7 @@ def _build_payment_records(
             "student_name": st.full_name,
             "student_phone": st.phone,
             "amount": float(rr.amount) if rr.amount is not None else None,
-            "payment_method": rr.payment_method,
+            "payment_method": (rec.payment_method if rec else None) or rr.payment_method,
             "note": rr.remarks,
             "status": rec_status,
             "coach_id": rr.coach_id or (course_link.get("coach_id") if course_link else None),
@@ -545,7 +554,7 @@ def _build_payment_records(
                 "receipt_file_path": rec.file_path,
                 "download_url": f"/api/receipts/{rec.id}/download",
                 "created_at": payment_created_at_iso(rec.created_at),
-                **_branch_fields(st.branch_id),
+                **_branch_fields(rec.branch_id or st.branch_id),
             }
         )
 
@@ -626,7 +635,7 @@ def _build_payment_records(
                         "student_name": st.full_name,
                         "student_phone": st.phone,
                         "amount": float(pay.amount) if pay.amount else None,
-                        "payment_method": None,
+                        "payment_method": proof.payment_method if proof else None,
                         "status": pay_status,
                         "course_enrollment_id": course.id if course else None,
                         "coach_id": course.coach_id if course else None,
@@ -646,7 +655,7 @@ def _build_payment_records(
                         "created_at": payment_created_at_iso(
                             pay.paid_at or pay.proof_uploaded_at or pay.due_date or ce.started_at
                         ),
-                        **_branch_fields(st.branch_id),
+                        **_branch_fields((proof.branch_id if proof else None) or st.branch_id),
                     }
                 )
 

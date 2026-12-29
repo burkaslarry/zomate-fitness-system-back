@@ -1463,6 +1463,7 @@ def _save_member_receipt_row(
     notify_coach: bool = True,
     renewal_id: int | None = None,
     payment_confirmed: bool = False,
+    branch_id: int | None = None,
 ) -> dict:
     """[F004][S002] Persist receipt, optionally match installment/renewal, and log WhatsApp payment reminders."""
     # [F004][S002] Require an explicit Course only when WhatsApp would unlock / scope a PIN tranche.
@@ -1492,6 +1493,7 @@ def _save_member_receipt_row(
         file_path=path,
         amount=amount,
         payment_method=(payment_method or "").strip() or None,
+        branch_id=branch_id,
         note=note_text or None,
         source=source if source in {"REGISTER", "RENEWAL"} else "RENEWAL",
         file_data=blob_data,
@@ -3255,6 +3257,7 @@ def _migrate_upload_blob_columns(db: Session) -> None:
     stmts = [
         "ALTER TABLE zomate_fs_receipts ADD COLUMN IF NOT EXISTS file_data BYTEA NULL",
         "ALTER TABLE zomate_fs_receipts ADD COLUMN IF NOT EXISTS content_type VARCHAR(80) NULL",
+        "ALTER TABLE zomate_fs_receipts ADD COLUMN IF NOT EXISTS branch_id INTEGER NULL REFERENCES zomate_fs_branches(id)",
         "ALTER TABLE zomate_fs_student_photos ADD COLUMN IF NOT EXISTS file_data BYTEA NULL",
         "ALTER TABLE zomate_fs_student_photos ADD COLUMN IF NOT EXISTS content_type VARCHAR(80) NULL",
         "ALTER TABLE zomate_fs_students ADD COLUMN IF NOT EXISTS medical_clearance_blob BYTEA NULL",
@@ -11433,6 +11436,7 @@ def coach_upload_student_receipt(
     file: UploadFile = File(...),
     amount: float | None = Form(default=None),
     payment_method: str | None = Form(default=None),
+    branch_id: int | None = Form(default=None),
     note: str | None = Form(default=None),
     course_enrollment_id: int | None = Form(default=None),
     installment_no: int | None = Form(default=None),
@@ -11471,6 +11475,14 @@ def coach_upload_student_receipt(
         raise HTTPException(status_code=400, detail="installment_no must be 1 or above.")
     if installment_no is not None and installment_plan_id is None and installment_no > 5:
         raise HTTPException(status_code=400, detail="installment_no must be between 1 and 5.")
+    # [F004][S002] Validate collection metadata before storing evidence; never rewrite student/course branch.
+    if installment_no is not None and installment_no >= 2:
+        if branch_id is None or not (payment_method or "").strip():
+            raise HTTPException(status_code=400, detail="請選擇付款分店及付款方法。")
+    if branch_id is not None:
+        branch = db.get(Branch, branch_id)
+        if branch is None or not branch.active:
+            raise HTTPException(status_code=400, detail="請選擇有效付款分店。")
     result = _save_member_receipt_row(
         db,
         student=student,
@@ -11480,6 +11492,7 @@ def coach_upload_student_receipt(
         payment_method=payment_method,
         note=note,
         context="coach_receipt_upload",
+        branch_id=branch_id,
         source="RENEWAL",
         installment_no=installment_no,
         course_enrollment_id=course_enrollment_id,

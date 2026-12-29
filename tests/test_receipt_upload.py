@@ -58,3 +58,46 @@ def test_storage_rejects_mime_mismatch(tmp_path: Path) -> None:
     with pytest.raises(HTTPException) as exc:
         service.save_upload(_upload("fake.pdf", b"not-a-pdf", "text/plain"), "receipts", "Z123456")
     assert exc.value.status_code == 400
+
+
+@pytest.mark.parametrize("branch_id,method", [(None, "fps"), (1, ""), (1, "  "), (None, None), (999, "cash")])
+def test_later_installment_requires_valid_collection_metadata(db_session, monkeypatch, branch_id, method):
+    """[F004][S002] Invalid metadata is rejected before saving any receipt/file."""
+    import app.main as main
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "_resolve_coach_id_param", lambda *args: 1)
+    monkeypatch.setattr(main, "_coach_require_student_access", lambda *args: SimpleNamespace(id=1))
+    with pytest.raises(HTTPException) as exc:
+        main.coach_upload_student_receipt(student_id=1, file=None, amount=None, payment_method=method,
+            branch_id=branch_id, note=None, course_enrollment_id=None, installment_no=2,
+            installment_plan_id=None, full_payment="false", send_whatsapp="false", coach_id=1,
+            db=db_session, user=None)
+    assert exc.value.status_code == 400
+
+
+def test_receipt_collection_metadata_persists_and_projects(db_session, monkeypatch):
+    """[F004][S002] Collection branch is per receipt; student branch stays untouched."""
+    import app.main as main
+    from app.models import Branch, Receipt, Student
+    from app.payment_records import build_payment_records
+
+    home = Branch(name="Home", code="HOME", address="a", active=True)
+    collection = Branch(name="Collection", code="COLL", address="a", active=True)
+    db_session.add_all([home, collection])
+    db_session.flush()
+    student = Student(full_name="Receipt QA", phone="90000001", hkid="RCPT1", branch_id=home.id)
+    db_session.add(student)
+    db_session.flush()
+    monkeypatch.setattr(main, "_save_upload_file", lambda *args: "receipts/isolated.pdf")
+    monkeypatch.setattr(main, "_read_upload_blob", lambda *args: (b"%PDF-isolated", "application/pdf"))
+    result = main._save_member_receipt_row(db_session, student=student, file=None, member_key="RCPT1",
+        amount=100, payment_method="fps", branch_id=collection.id, note=None, context="test",
+        source="RENEWAL", send_whatsapp=False)
+    receipt = db_session.get(Receipt, result["id"])
+    assert receipt.branch_id == collection.id
+    assert receipt.payment_method == "fps"
+    assert student.branch_id == home.id
+    row = next(r for r in build_payment_records(db_session) if r["id"] == f"receipt-{receipt.id}")
+    assert row["branch_id"] == collection.id
+    assert row["payment_method"] == "fps"

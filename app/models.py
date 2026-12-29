@@ -386,6 +386,8 @@ class Receipt(Base):
     file_path: Mapped[str] = mapped_column(String(512), nullable=False)
     amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     payment_method: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # [F004][S002] Collection branch belongs to this payment, not the student's home branch.
+    branch_id: Mapped[int | None] = mapped_column(ForeignKey("zomate_fs_branches.id"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String(24), nullable=False, default="REGISTER")
     # [F007][S004] Durable copy of the uploaded receipt image/PDF (disk is ephemeral on Render).
