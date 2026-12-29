@@ -109,24 +109,24 @@ def lesson_credits_available(db: Session, student_id: int, balance: float) -> fl
     return quantize_lesson_credits(max(0.0, balance - held))
 
 
-def course_redeemed_credits(db: Session, enrollment: CourseEnrollment) -> float:
+def course_redeemed_credits(db: Session, enrollment: CourseEnrollment, *, slots=None, attendance_days=None) -> float:
     """[F003][S003] Checked-in credits for one course package (duration-aware)."""
     from .enrollment_schedule import confirmed_lesson_slots
 
     credit_by_day: dict[date, float] = {}
-    for start, end, original in confirmed_lesson_slots(db, enrollment):
+    # [F003][S003] Request-local batches preserve empty results without issuing fallback queries.
+    if slots is None:
+        slots = confirmed_lesson_slots(db, enrollment)
+    for start, end, original in slots:
         credit = interval_credit_hours(start, end)
         credit_by_day[original] = credit
         credit_by_day[start.date()] = credit
     # [F002][S003] Both duo members have attendance rows; debit each shared date once.
-    rows = (
-        db.query(Attendance.session_calendar_date)
-        .filter(Attendance.course_id == enrollment.id)
-        .distinct()
-        .all()
-    )
+    if attendance_days is None:
+        attendance_days = {row[0] for row in db.query(Attendance.session_calendar_date)
+            .filter(Attendance.course_id == enrollment.id).distinct().all()}
     total = 0.0
-    for (slot_day,) in rows:
+    for slot_day in set(attendance_days):
         if slot_day is None:
             continue
         total += credit_by_day.get(slot_day, 1.0)

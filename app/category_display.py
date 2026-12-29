@@ -1,6 +1,21 @@
 """[F002][S001] Current display labels; never mutate financial or message snapshots."""
 
 from .models import CategoryEnrollment, CourseCategory, CourseCategoryNameAlias, CourseEnrollment
+from contextlib import contextmanager
+
+
+@contextmanager
+def category_label_scope(db):
+    """[F002][S001] Share immutable display lookups only during one payment projection, never across requests."""
+    previous = db.info.get("category_display_scope")
+    if previous is not None:
+        yield
+        return
+    db.info["category_display_scope"] = {}
+    try:
+        yield
+    finally:
+        db.info.pop("category_display_scope", None)
 
 
 def backfill_category_aliases(db):
@@ -24,12 +39,19 @@ def current_category_label(db, label, category_id=None):
             return category.name
     if not label:
         return label
-    categories = {c.id: c.name for c in db.query(CourseCategory).all()}
-    names = {}
-    for alias in db.query(CourseCategoryNameAlias).all():
-        names.setdefault(alias.name, set()).add(alias.category_id)
-    for cid, name in categories.items():
-        names.setdefault(name, set()).add(cid)
+    scope = db.info.get("category_display_scope")
+    cached = scope.get("labels") if scope is not None else None
+    if cached is None:
+        categories = {c.id: c.name for c in db.query(CourseCategory).all()}
+        names = {}
+        for alias in db.query(CourseCategoryNameAlias).all():
+            names.setdefault(alias.name, set()).add(alias.category_id)
+        for cid, name in categories.items():
+            names.setdefault(name, set()).add(cid)
+        if scope is not None:
+            scope["labels"] = (categories, names)
+    else:
+        categories, names = cached
     for old in sorted(names, key=len, reverse=True):
         ids = names[old]
         if old in label and len(ids) == 1:
@@ -42,7 +64,12 @@ def current_category_label(db, label, category_id=None):
 def linked_category_name(db, enrollment):
     """[F002][S001] Exact persisted ownership link takes priority over heuristic title matching."""
     if enrollment.legacy_category_enrollment_id:
-        linked = db.get(CategoryEnrollment, enrollment.legacy_category_enrollment_id)
+        scope = db.info.get("category_display_scope")
+        links = scope.setdefault("links", {}) if scope is not None else {}
+        linked_id = enrollment.legacy_category_enrollment_id
+        if linked_id not in links:
+            links[linked_id] = db.get(CategoryEnrollment, linked_id)
+        linked = links[linked_id]
         if linked and linked.student_id == enrollment.student_id and linked.course_category:
             return linked.course_category_id, linked.course_category.name
     return None, None

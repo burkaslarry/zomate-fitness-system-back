@@ -172,12 +172,14 @@ def enrollment_to_out(enr: CourseEnrollment) -> CourseOut:
     )
 
 
-def confirmed_lesson_slots(db: Session, enr: CourseEnrollment) -> list[tuple[datetime, datetime, date]]:
+def confirmed_lesson_slots(db: Session, enr: CourseEnrollment, *, overrides=None) -> list[tuple[datetime, datetime, date]]:
     """[F003][S009] Only explicitly coach-booked lessons are actionable; never inferred weekly dates."""
     if not enr.coach_time_confirmed:
         return []
-    overrides = {r.original_date: r for r in db.query(CourseSessionOverride).filter(
-        CourseSessionOverride.enrollment_id == enr.id).all()}
+    # [F003][S009] A caller may supply this request's batch; None retains the single-course query path.
+    if overrides is None:
+        overrides = {r.original_date: r for r in db.query(CourseSessionOverride).filter(
+            CourseSessionOverride.enrollment_id == enr.id).all()}
     slots = []
     # [F003][S009] Preserve the first legacy booking; later lessons require their own confirmation.
     for original in sorted({enr.scheduled_start.date(), *overrides.keys()}):

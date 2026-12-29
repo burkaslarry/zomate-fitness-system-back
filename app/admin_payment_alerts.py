@@ -14,6 +14,26 @@ from .whatsapp_business import get_whatsapp_client, normalize_whatsapp_phone
 
 TEMPLATE = "zomate_admin_await_payment_process"
 
+# [F005][S003] Route templates, not raw user-controlled path fragments; unrelated writes never scan payments.
+PAYMENT_MUTATION_ROUTES = frozenset({
+    "/api/onboarding", "/api/v1/students/register", "/api/renewals", "/api/renewal",
+    "/api/members/{hkid}/receipts", "/api/members/by-id/{student_id}/receipts",
+    "/api/admin/payment-records/import", "/api/admin/payment-records/{record_type}/{ref_id}",
+    "/api/admin/installment-plans/{plan_id}/payments/{installment_no}/confirm",
+    "/api/admin/installment-plans/{plan_id}/payments/{installment_no}/amount",
+    "/api/admin/installment-plans/{plan_id}/payments/{installment_no}/no-document",
+    "/api/admin/installment-plans/{plan_id}/payments/{installment_no}/unconfirm",
+    "/api/admin/students/{student_id}/category-enrollment",
+    "/api/admin/courses", "/api/coach/register-course", "/api/admin/courses/{course_id}",
+    "/api/admin/courses/{course_id}/installment-paid", "/api/admin/courses/{course_id}/installment-no-upload",
+    "/api/coach/students/{student_id}/receipts",
+})
+
+
+def is_payment_mutation(route_path):
+    """[F005][S003] Match only known routes that change the pending-payment projection."""
+    return route_path in PAYMENT_MUTATION_ROUTES
+
 
 def check_pending_payment_alert(db, *, coach_id=None, client=None, now=None):
     """[F005][S003] Commit one send claim before provider I/O; never auto-retry uncertain sends."""

@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from sqlalchemy import distinct, func, or_, select, text
+from sqlalchemy import and_, distinct, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from reportlab.lib.pagesizes import A4
@@ -377,10 +377,12 @@ async def reject_oversized_body(request: Request, call_next):
                 content={"error": "payload_too_large", "message": "上載內容過大（上限 100MB）。", "details": None},
             )
     response = await call_next(request)
-    # [F005][S003] Successful mutation responses follow committed business writes; reads never trigger alerts.
+    # [F005][S003] Only committed payment-related mutations wake the expensive pending-payment projection.
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and 200 <= response.status_code < 300:
-        from .admin_payment_alerts import signal_payment_alert
-        signal_payment_alert(request.app)
+        from .admin_payment_alerts import signal_payment_alert, is_payment_mutation
+        route = request.scope.get("route")
+        if is_payment_mutation(getattr(route, "path", "")):
+            signal_payment_alert(request.app)
     return response
 
 UPLOADS_DIR = settings.uploads_dir.resolve()
@@ -10632,7 +10634,7 @@ def _coach_enrollments_for_sessions(
     """[F008][S002] Load enrollments that have sessions in the requested window."""
     deleted_e = _deleted_course_enrollment_ids()
     deleted_s = select(DeletedRecord.entity_id).where(DeletedRecord.entity_type == "students")
-    rows_raw = (
+    query = (
         db.query(CourseEnrollment)
         .options(*_enrollment_load_options())
         .filter(
@@ -10640,10 +10642,24 @@ def _coach_enrollments_for_sessions(
             ~CourseEnrollment.id.in_(deleted_e),
             ~CourseEnrollment.student_id.in_(deleted_s),
         )
-        .order_by(CourseEnrollment.scheduled_start.asc())
-        .limit(800)
-        .all()
     )
+    # [F008][S002] Filter before LIMIT without losing lessons moved into the requested window.
+    window_start, window_end = day or from_date, day or to_date
+    if window_start is not None and window_end is not None:
+        if window_end < window_start:
+            raise HTTPException(status_code=400, detail="to_date must be >= from_date.")
+        lower = datetime.combine(window_start, datetime.min.time())
+        upper = datetime.combine(window_end + timedelta(days=1), datetime.min.time())
+        moved_ids = select(CourseSessionOverride.enrollment_id).where(
+            CourseSessionOverride.action.in_(["scheduled", "rescheduled"]),
+            CourseSessionOverride.rescheduled_start >= lower,
+            CourseSessionOverride.rescheduled_start < upper,
+        )
+        query = query.filter(or_(
+            and_(CourseEnrollment.scheduled_start >= lower, CourseEnrollment.scheduled_start < upper),
+            CourseEnrollment.id.in_(moved_ids),
+        ))
+    rows_raw = query.order_by(CourseEnrollment.scheduled_start.asc()).limit(800).all()
     if day:
         # [F003][S009] Keep all enrollments here: a rescheduled override may move a lesson onto ``day``.
         return rows_raw[:800]

@@ -80,7 +80,7 @@ def test_write_response_signals_worker_but_reads_and_errors_do_not():
         """[F005][S003] Isolated request fixtures never send real WhatsApp messages."""
         for method, status, expected in [("POST", 200, True), ("PATCH", 201, True), ("DELETE", 204, True), ("GET", 200, False), ("POST", 400, False)]:
             wakeup = asyncio.Event()
-            request = SimpleNamespace(method=method, headers={}, app=SimpleNamespace(state=SimpleNamespace(_payment_alert_wakeup=wakeup)))
+            request = SimpleNamespace(method=method, headers={}, scope={"route": SimpleNamespace(path="/api/renewals")}, app=SimpleNamespace(state=SimpleNamespace(_payment_alert_wakeup=wakeup)))
             response = SimpleNamespace(status_code=status)
 
             async def next_handler(_request):
@@ -91,6 +91,14 @@ def test_write_response_signals_worker_but_reads_and_errors_do_not():
             assert wakeup.is_set() is expected
 
     asyncio.run(exercise())
+
+
+def test_unrelated_writes_do_not_trigger_payment_projection():
+    """[F005][S003] Check-in, scheduling, auth and message retries are not payment mutations."""
+    for path in ["/api/checkin", "/api/auth/login", "/api/coach/courses/{course_id}", "/api/admin/whatsapp-logs/{log_id}/resend", ""]:
+        assert not alerts.is_payment_mutation(path)
+    for path in ["/api/renewals", "/api/coach/students/{student_id}/receipts", "/api/admin/courses/{course_id}/installment-no-upload"]:
+        assert alerts.is_payment_mutation(path)
 
 
 def test_worker_checks_on_startup_and_immediate_signal(monkeypatch):

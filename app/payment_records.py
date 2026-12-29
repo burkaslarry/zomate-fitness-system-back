@@ -364,7 +364,15 @@ def students_onboarded_to_coach(
     return list(out.values())
 
 
-def build_payment_records(
+def build_payment_records(db, **kwargs) -> list[dict]:
+    """[F004][S002] Bound repeated category-label reads to this projection; no cross-request stale state."""
+    from .category_display import category_label_scope
+
+    with category_label_scope(db):
+        return _build_payment_records(db, **kwargs)
+
+
+def _build_payment_records(
     db: Session,
     *,
     student_id: int | None = None,

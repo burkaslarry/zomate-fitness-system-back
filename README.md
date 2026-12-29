@@ -1,5 +1,18 @@
 # Zomate Fitness Backend
 
+`[F008][S002]` Schedule query optimization: batch category links/aliases, overrides and
+attendance per coach request; reuse confirmed slots and redeemed credits, and calculate
+historical package totals once per displayed course. SQL date pruning includes scheduled
+and rescheduled overrides moved into the window before applying the existing result cap.
+排程以批次查詢分類、改期及出勤，同一請求重用課程堂數；日期篩選保留移入時段的課堂，
+不使用跨請求快取或 materialized view，保留即時堂數及雙人單次扣堂規則。
+
+`[F005][S003]` Only explicitly listed payment mutation routes wake the background payment
+projection; login, check-in, scheduling and message retries do not. `[F004][S002]`
+Payment projections share category labels/links only within their own call, clearing the
+lookup scope even on failure. 只由付款相關操作觸發提醒核對；分類查找僅在一次計算內重用，
+結束即清除，避免無關操作造成全量付款查詢。
+
 `[F003][S009]` Master-admin single-session cancellations share the admin notice-window
 exemption, including past unchecked lessons. Omitted coach IDs resolve from the booking
 for Master staff as well. Attendance and coach-ownership locks remain enforced.

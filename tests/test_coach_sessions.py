@@ -7,6 +7,77 @@ from app.main import _coach_payment_summary
 from app.models import Branch, Coach, CourseCategory, CourseEnrollment, RenewalRecord, Student
 
 
+def test_category_display_scope_clears_between_projections(db_session):
+    """[F002][S001] Reusing lookups within one projection cannot hide subsequent category changes."""
+    from app.category_display import category_label_scope, current_category_label
+    from app.models import CourseCategoryNameAlias
+
+    category = CourseCategory(name="Current label", is_active=True, is_deleted=False, created_by_role="test")
+    db_session.add(category)
+    db_session.flush()
+    db_session.add(CourseCategoryNameAlias(category_id=category.id, name="Old label"))
+    db_session.flush()
+    with category_label_scope(db_session):
+        assert current_category_label(db_session, "Old label") == "Current label"
+        with category_label_scope(db_session):
+            assert current_category_label(db_session, "Old label") == "Current label"
+    assert "category_display_scope" not in db_session.info
+    category.name = "New label"
+    db_session.flush()
+    with category_label_scope(db_session):
+        assert current_category_label(db_session, "Old label") == "New label"
+    try:
+        with category_label_scope(db_session):
+            raise ValueError("fixture")
+    except ValueError:
+        pass
+    assert "category_display_scope" not in db_session.info
+
+
+def test_schedule_batch_queries_and_moved_in_window(db_session):
+    """[F008][S002] Date pruning retains moved-in bookings and attendance/overrides are queried once."""
+    from sqlalchemy import event
+    from app.main import _coach_enrollments_for_sessions
+    from app.models import CourseSessionOverride
+
+    branch = Branch(name="Batch", code="BATCH", address="a", active=True)
+    coach = Coach(full_name="Batch coach", phone="90000991", branch=branch, active=True)
+    student = Student(full_name="Batch student", phone="90000992", hkid="BATCH")
+    category = CourseCategory(name="Batch category", is_active=True, is_deleted=False, created_by_role="test")
+    db_session.add_all([branch, coach, student, category])
+    db_session.flush()
+    courses = []
+    for index in range(12):
+        course = CourseEnrollment(title=category.name, branch_id=branch.id, coach_id=coach.id, student_id=student.id,
+            scheduled_start=datetime(2026, 1, 1, 10), scheduled_end=datetime(2026, 1, 1, 11),
+            total_lessons=10, checkin_pin=str(20000 + index), coach_time_confirmed=True)
+        db_session.add(course)
+        courses.append(course)
+    db_session.flush()
+    moved = courses[0]
+    db_session.add(CourseSessionOverride(enrollment_id=moved.id, original_date=date(2026, 1, 1),
+        action="rescheduled", rescheduled_start=datetime(2026, 12, 29, 12), rescheduled_end=datetime(2026, 12, 29, 13)))
+    db_session.flush()
+    selected = _coach_enrollments_for_sessions(db_session, coach.id, day=date(2026, 12, 29))
+    assert [c.id for c in selected] == [moved.id]
+    assert not _coach_enrollments_for_sessions(db_session, coach.id, day=date(2026, 12, 30))
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        """[F008][S002] Count SELECT statements without retaining private parameters."""
+        statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", capture)
+    try:
+        rows = build_coach_session_rows(db_session, courses, coach_id=coach.id)
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", capture)
+    assert len(rows) == 12
+    assert sum("FROM zomate_fs_attendance" in sql for sql in statements) == 1
+    assert sum("FROM zomate_fs_course_session_overrides" in sql for sql in statements) == 1
+    assert len(statements) <= 10
+
+
 def test_renamed_linked_category_wins_over_old_title_and_coach_skills(db_session):
     """[F002][S001] Renames survive multiple packages without mutating stored titles or credits."""
     from app.models import CategoryEnrollment

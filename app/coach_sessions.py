@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from .enrollment_schedule import get_lesson_dates_for_enrollment, confirmed_lesson_slots
 from .lesson_credits import course_redeemed_credits
 from .coach_package_facts import package_display_total
-from .models import Attendance, BookingRemark, CategoryEnrollment, CourseCategory, CourseEnrollment, CourseSessionOverride
+from .models import Attendance, BookingRemark, CategoryEnrollment, CourseCategory, CourseCategoryNameAlias, CourseEnrollment, CourseSessionOverride
 from .timezone import hk_calendar_date, now_hk, utc_to_hk
 from .student_names import coach_student_name
 from .category_display import current_category_label
@@ -35,18 +35,18 @@ def coach_skill_category_ids(db: Session, coach_id: int) -> list[int]:
 
 
 def resolve_enrollment_category(
-    db: Session, enr: CourseEnrollment, *, skill_ids: set[int] | None = None
+    db: Session, enr: CourseEnrollment, *, skill_ids: set[int] | None = None, context=None
 ) -> tuple[int | None, str | None]:
     """[F008][S001] Map scheduled enrollment to course category via CategoryEnrollment or title."""
     # [F008][S001] Persisted package linkage wins over mutable titles and current coach skills.
     if enr.legacy_category_enrollment_id:
-        linked = db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
+        linked = context["linked"].get(enr.legacy_category_enrollment_id) if context is not None else db.get(CategoryEnrollment, enr.legacy_category_enrollment_id)
         if linked is not None and linked.student_id == enr.student_id and linked.course_category:
             return linked.course_category_id, linked.course_category.name
     if skill_ids is None:
         skill_ids = set(coach_skill_category_ids(db, enr.coach_id))
 
-    cat_rows = (
+    cat_rows = context["by_student"].get(enr.student_id, []) if context is not None else (
         db.query(CategoryEnrollment)
         .options(joinedload(CategoryEnrollment.course_category))
         .filter(
@@ -57,11 +57,12 @@ def resolve_enrollment_category(
     )
     best: tuple[int | None, str | None] = (None, None)
     candidates = set()
+    label = context["labels"].get(enr.title, enr.title) if context is not None else current_category_label(db, enr.title)
     for ce in cat_rows:
         if ce.course_category_id not in skill_ids:
             continue
         name = ce.course_category.name
-        if name in current_category_label(db, enr.title):
+        if name in label:
             return ce.course_category_id, name
         candidates.add(ce.course_category_id)
         if best[0] is None:
@@ -70,16 +71,52 @@ def resolve_enrollment_category(
     if best[0] is not None and len(candidates) == 1:
         return best
 
-    cats = (
+    cats = context["categories"] if context is not None else (
         db.query(CourseCategory)
         .filter(CourseCategory.is_active.is_(True), CourseCategory.is_deleted.is_(False))
         .order_by(CourseCategory.id.asc())
         .all()
     )
     for cat in sorted(cats, key=lambda c: -len(c.name)):
-        if cat.name in current_category_label(db, enr.title):
+        if cat.name in label:
             return cat.id, cat.name
     return None, None
+
+
+def _session_category_context(db: Session, enrollments: list[CourseEnrollment]) -> dict:
+    """[F008][S002] Batch current labels and ownership links within one request, never a stale global cache."""
+    from sqlalchemy import or_
+
+    student_ids = {e.student_id for e in enrollments}
+    linked_ids = {e.legacy_category_enrollment_id for e in enrollments if e.legacy_category_enrollment_id}
+    links = db.query(CategoryEnrollment).options(joinedload(CategoryEnrollment.course_category)).filter(or_(
+        CategoryEnrollment.student_id.in_(student_ids), CategoryEnrollment.id.in_(linked_ids))).all()
+    by_student = {}
+    for link in links:
+        if link.status == "active":
+            by_student.setdefault(link.student_id, []).append(link)
+    categories = db.query(CourseCategory).order_by(CourseCategory.id.asc()).all()
+    names = {}
+    for alias in db.query(CourseCategoryNameAlias).all():
+        names.setdefault(alias.name, set()).add(alias.category_id)
+    current = {c.id: c.name for c in categories}
+    for cid, name in current.items():
+        names.setdefault(name, set()).add(cid)
+    labels = {}
+    # [F002][S001] Match current_category_label's longest unambiguous alias rule exactly.
+    for title in {e.title for e in enrollments}:
+        label = title
+        if title:
+            for old in sorted(names, key=len, reverse=True):
+                ids = names[old]
+                if old in title and len(ids) == 1:
+                    new = current.get(next(iter(ids)))
+                    if new:
+                        label = title.replace(old, new)
+                        break
+        labels[title] = label
+    return {"linked": {c.id: c for c in links}, "by_student": by_student, "labels": labels,
+            "categories": [c for c in categories if c.is_active and not c.is_deleted]}
 
 
 def enrollment_display_title(db: Session, enr: CourseEnrollment) -> str:
@@ -129,9 +166,19 @@ def build_coach_session_rows(
 ) -> list[dict]:
     """[F008][S002] Flatten enrollments into session rows for API and export."""
     filter_cats = set(category_ids) if category_ids else None
+    if not enrollments:
+        return []
     skill_ids = set(coach_skill_category_ids(db, coach_id))
     rows: list[dict] = []
     enrollment_ids = [enr.id for enr in enrollments]
+    category_context = _session_category_context(db, enrollments)
+    # [F008][S002] One attendance query serves course credit totals and per-student session labels.
+    attendance = db.query(Attendance.course_id, Attendance.student_id, Attendance.session_calendar_date).filter(
+        Attendance.course_id.in_(enrollment_ids)).all()
+    attended = set(attendance)
+    attendance_days = {}
+    for course_id, _student_id, attended_day in attendance:
+        attendance_days.setdefault(course_id, set()).add(attended_day)
     # [F008][S006] Batch notes using original booking identity, including moved lessons.
     remarks = {(r.enrollment_id, r.original_date): r.remark for r in db.query(BookingRemark).filter(BookingRemark.enrollment_id.in_(enrollment_ids)).all()} if enrollment_ids else {}
     overrides: dict[tuple[int, date], CourseSessionOverride] = {}
@@ -144,7 +191,7 @@ def build_coach_session_rows(
             overrides[(override.enrollment_id, override.original_date)] = override
 
     for enr in enrollments:
-        cat_id, cat_name = resolve_enrollment_category(db, enr, skill_ids=skill_ids)
+        cat_id, cat_name = resolve_enrollment_category(db, enr, skill_ids=skill_ids, context=category_context)
         if cat_id is None or not cat_name:
             continue
         if filter_cats is not None and cat_id not in filter_cats:
@@ -158,9 +205,10 @@ def build_coach_session_rows(
         except (TypeError, ValueError):
             total_lessons = max(1, len(lesson_dates))
 
-        booked_slots = confirmed_lesson_slots(db, enr)
+        booked_slots = confirmed_lesson_slots(db, enr, overrides={original: row for (eid, original), row in overrides.items() if eid == enr.id})
         # [F008][S005] Current package credits, not the student's balance across all packages.
-        remaining_lessons = enr.total_lessons - course_redeemed_credits(db, enr)
+        remaining_lessons = enr.total_lessons - course_redeemed_credits(db, enr, slots=booked_slots, attendance_days=attendance_days.get(enr.id, set()))
+        display_total = None
         for start_dt, end_dt, original_date in booked_slots:
             override = overrides.get((enr.id, original_date))
             session_date = start_dt.date()
@@ -174,7 +222,9 @@ def build_coach_session_rows(
             if end_dt <= start_dt:
                 end_dt = start_dt + timedelta(hours=1)
             # [F008][S005] Original date keeps rescheduled lessons stable; imported lessons precede the shell.
-            display_total = package_display_total(db, enr)
+            # [F003][S005] Historical package totals do not change between slots in the same response.
+            if display_total is None:
+                display_total = package_display_total(db, enr)
             lesson_no = sorted(o for _a, _b, o in booked_slots).index(original_date) + 1 + max(0, display_total - enr.total_lessons)
 
             coach = enr.coach
@@ -195,12 +245,7 @@ def build_coach_session_rows(
                     "branch_id": branch.id if branch else None,
                     "checkin_pin": enr.checkin_pin,
                     "coach_time_confirmed": bool(enr.coach_time_confirmed),
-                    "attendance_status": session_attendance_status(
-                        db,
-                        enrollment_id=enr.id,
-                        student_id=student.id,
-                        session_date=session_date,
-                    ),
+                    "attendance_status": "已簽到" if (enr.id, student.id, session_date) in attended else "未簽到",
                     "course_title": cat_name,
                     "lesson_no": lesson_no,
                     "total_lessons": display_total,
