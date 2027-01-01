@@ -257,6 +257,7 @@ def build_payment_context(
     installment_notes: str,
     student_display_name: str | None = None,
     duo_contacts: list[tuple[str, str]] | None = None,
+    coach_name: str | None = None,
 ) -> dict[str, str]:
     """[F005][S003] Context map for template rendering.
 
@@ -285,7 +286,7 @@ def build_payment_context(
         "total_amount": _fmt_hkd(total_amount),
         "amount_owing": _fmt_hkd(amount_owing),
         # [F005][S003] Keep the approved Meta template; replace only its schedule input.
-        "installment_notes": "請向教練查詢",
+        "installment_notes": f"請向教練（{coach_name.strip()}）查詢" if coach_name and coach_name.strip() else "請向教練查詢",
     }
 
 

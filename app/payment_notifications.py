@@ -496,6 +496,7 @@ def send_payment_whatsapp_notifications(
         installment_notes=installment_notes,
         student_display_name=format_student_display_name(student, branch_code),
         duo_contacts=duo_contacts,
+        coach_name=coach.full_name if coach else None,
     )
 
     student_key = resolve_payment_template_key(

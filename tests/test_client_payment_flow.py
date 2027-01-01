@@ -89,8 +89,8 @@ def test_three_installments_then_full_balance_use_only_the_four_agreed_templates
         assert "如有疑問，請 WhatsApp 6052 9291 查詢。此號碼用作系統通知。" in emitted[0]["message"]
         # [F005][S003] Reuse the existing message keys without installment schedule wording.
         assert all("分期安排" not in message["message"] for message in emitted)
-        # [F005][S003] Every installment uses the fixed input, never the payment schedule.
-        assert context["installment_notes"] == "請向教練查詢"
+        # [F005][S003] Keep the approved parameter slot, naming this course's assigned coach.
+        assert context["installment_notes"] == "請向教練（Fung Lo）查詢"
     assert course_payment_state(enrollment)["paid_total"] == 9000
     assert _messages(db_session, student, enrollment)[1]["student"]["wa_me_url"].startswith("https://wa.me/85293103031?")
 
@@ -108,6 +108,23 @@ def test_receipt_replacement_does_not_double_count_and_other_courses_do_not_poll
     with pytest.raises(HTTPException):
         record_course_payment(enrollment, amount=1000, full_payment=True, receipt_id=3)
     assert course_payment_state(enrollment)["paid_total"] == 3000
+
+
+def test_installment_contact_uses_selected_course_coach_not_another_student_course(db_session):
+    """[F005][S003] A student's other coach must not leak into the selected course's contact."""
+    student, coach, enrollment = _course(db_session)
+    other = Coach(full_name="Other Coach", phone="90000002", active=True)
+    db_session.add(other)
+    db_session.flush()
+    db_session.add(CourseEnrollment(title="Other course", student_id=student.id, coach_id=other.id,
+        branch_id=enrollment.branch_id, scheduled_start=enrollment.scheduled_start,
+        scheduled_end=enrollment.scheduled_end, total_lessons=10, checkin_pin="54321"))
+    db_session.commit()
+    emitted, _ = _messages(db_session, student, enrollment)
+    assert all(m["template_context"]["installment_notes"] == f"請向教練（{coach.full_name}）查詢" for m in emitted)
+    coach.full_name = " "
+    db_session.commit()
+    assert _messages(db_session, student, enrollment)[0][0]["template_context"]["installment_notes"] == "請向教練查詢"
 
 
 def test_payment_without_receipt_cannot_claim_receipt_uploaded(db_session):
