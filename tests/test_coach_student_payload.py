@@ -86,6 +86,28 @@ def test_coach_list_students_exposes_periods_and_next_installment(db_session):
     assert len(yoga.installment_periods) == 1
 
 
+def test_roster_credit_batch_matches_existing_calculators(db_session):
+    """[F008][S005] Batch path preserves duration-aware redemption and all-coach held credits."""
+    from sqlalchemy import event
+    coach, alice, first, second = _seed(db_session)
+    db_session.flush()
+    queries = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        """[F008][S005] Count batch SQL without recording student values."""
+        queries.append(statement.split()[0])
+
+    event.listen(db_session.bind, "before_cursor_execute", capture)
+    try:
+        meta, redeemed = main._coach_roster_credit_batch(db_session, [first, second])
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", capture)
+    assert len(queries) == 4
+    assert meta[alice.id] == main._student_lesson_credit_meta(db_session, alice.id)
+    assert redeemed == {row.id: main.course_redeemed_credits(db_session, row) for row in [first, second]}
+    assert main._coach_roster_credit_batch(db_session, []) == ({}, {})
+
+
 def test_coach_student_records_exposes_personal_info_and_periods(db_session):
     """[F003][S005] Student dossier includes DOB, emergency contact and per-enrollment periods."""
     coach, alice, _enr1, _enr2 = _seed(db_session)

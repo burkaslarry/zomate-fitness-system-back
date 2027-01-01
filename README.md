@@ -1,5 +1,7 @@
 # Zomate Fitness Backend
 
+`[F008][S005]` Coach roster batches ledger balances, booked slots, overrides, attendance and legacy paper facts. Legacy shell repairs flush once and commit after projection only when changed, avoiding per-student ORM expiration. No cross-request balance cache; response and access rules unchanged. 教練名單批次讀取堂數、預約及舊套票資料，避免逐學生 commit 造成重查；不使用跨請求結餘快取，保留原有回傳及權限。Regression: `tests/test_coach_student_payload.py`.
+
 `[F004][S002]` Later coach installment proofs require a valid collection branch and
 payment method. Store branch on the receipt (nullable for legacy records), never on
 the student/course; payment projections display the proof's collection metadata.

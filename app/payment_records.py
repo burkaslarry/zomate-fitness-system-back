@@ -337,11 +337,16 @@ def students_onboarded_to_coach(
         .all()
     )
     out: dict[int, tuple[Student, str | None]] = {}
+    # [F008][S005] Repeated onboarding labels resolve once per call, never across requests.
+    resolved_labels: dict[str, tuple] = {}
     for enr in rows:
         match = _ONBOARDING_COACH_RE.search(enr.notes or "")
         if not match:
             continue
-        resolved_id, _ = _resolve_onboarding_coach_label(db, match.group(1).strip())
+        label = match.group(1).strip()
+        if label not in resolved_labels:
+            resolved_labels[label] = _resolve_onboarding_coach_label(db, label)
+        resolved_id, _ = resolved_labels[label]
         if resolved_id != coach_id:
             continue
         st = enr.student
@@ -360,7 +365,9 @@ def students_onboarded_to_coach(
         label = _coach_label_from_health_notes(st.health_notes)
         if not label:
             continue
-        resolved_id, _ = _resolve_onboarding_coach_label(db, label)
+        if label not in resolved_labels:
+            resolved_labels[label] = _resolve_onboarding_coach_label(db, label)
+        resolved_id, _ = resolved_labels[label]
         if resolved_id != coach_id:
             continue
         out[st.id] = (st, None)

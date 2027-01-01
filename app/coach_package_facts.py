@@ -6,16 +6,17 @@ from .payment_records import payment_created_at_iso
 import json
 
 
-def legacy_package_facts(db, enrollment):
+def legacy_package_facts(db, enrollment, *, category=None, cutoff_rows=None, audit_rows=None):
     """[F003][S007] Preserve paper facts before a later same-category renewal reset its ledger."""
-    category = db.get(CategoryEnrollment, enrollment.legacy_category_enrollment_id)
+    category = category if category is not None else db.get(CategoryEnrollment, enrollment.legacy_category_enrollment_id)
     if category is None:
         return {"total": enrollment.total_lessons, "prior": 0}
     cutoff = db.query(CourseEnrollment.created_at).filter(
         CourseEnrollment.legacy_category_enrollment_id == category.id,
         CourseEnrollment.id > enrollment.id,
-    ).order_by(CourseEnrollment.created_at.asc()).first()
-    rows = db.query(AuditLog).filter(AuditLog.student_id == enrollment.student_id,
+    ).order_by(CourseEnrollment.created_at.asc()).first() if cutoff_rows is None else next(iter(sorted(
+        [(row.created_at,) for row in cutoff_rows if row.id > enrollment.id], key=lambda row: row[0])), None)
+    rows = audit_rows if audit_rows is not None else db.query(AuditLog).filter(AuditLog.student_id == enrollment.student_id,
         AuditLog.action.in_(["category_prior_lessons_import", "category_enrollment_create"])).order_by(AuditLog.id).all()
     prior = 0
     total = category.total_lessons

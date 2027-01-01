@@ -19,6 +19,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, time, timezone
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 from urllib.parse import quote
 
@@ -11506,12 +11507,57 @@ def coach_upload_student_receipt(
     return result
 
 
+def _coach_roster_credit_batch(db: Session, rows: list[CourseEnrollment]) -> tuple[dict, dict]:
+    """[F008][S005] Batch ledger/attendance/slots; retain all-coach holds and duo date deduplication."""
+    from .enrollment_schedule import confirmed_lesson_slots
+    from .lesson_credits import interval_credit_hours
+
+    student_ids = {row.student_id for row in rows}
+    if not student_ids:
+        return {}, {}
+    balances = dict(db.query(LessonLedgerEntry.student_id, func.sum(LessonLedgerEntry.delta_lessons))
+        .filter(LessonLedgerEntry.student_id.in_(student_ids)).group_by(LessonLedgerEntry.student_id).all())
+    confirmed = db.query(CourseEnrollment).filter(CourseEnrollment.student_id.in_(student_ids),
+        CourseEnrollment.coach_time_confirmed.is_(True)).all()
+    courses = {row.id: row for row in [*confirmed, *rows]}
+    overrides: dict[int, dict] = {cid: {} for cid in courses}
+    for override in db.query(CourseSessionOverride).filter(CourseSessionOverride.enrollment_id.in_(courses)).all():
+        overrides[override.enrollment_id][override.original_date] = override
+    attendance: dict[int, set] = {cid: set() for cid in courses}
+    for cid, day in db.query(Attendance.course_id, Attendance.session_calendar_date).filter(Attendance.course_id.in_(courses)).distinct().all():
+        attendance[cid].add(day)
+    slots = {cid: confirmed_lesson_slots(db, course, overrides=overrides[cid]) for cid, course in courses.items()}
+    redeemed = {row.id: course_redeemed_credits(db, row, slots=slots[row.id], attendance_days=attendance[row.id]) for row in rows}
+    held = {sid: 0.0 for sid in student_ids}
+    today = now_hk().date()
+    for course in confirmed:
+        for start, end, original in slots[course.id]:
+            if start.date() >= today and original not in attendance[course.id] and start.date() not in attendance[course.id]:
+                held[course.student_id] += interval_credit_hours(start, end)
+    meta = {}
+    for sid in student_ids:
+        balance = quantize_lesson_credits(float(balances.get(sid) or 0))
+        available = quantize_lesson_credits(max(0.0, balance - quantize_lesson_credits(held[sid])))
+        meta[sid] = (balance, available, allowed_duration_hours(available))
+    return meta, redeemed
+
+
 @app.get("/api/coach/students", response_model=list[CoachStudentBriefOut])
 def coach_list_students(
     coach_id: int | None = None,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_staff_for_coach_routes),
 ) -> list[CoachStudentBriefOut]:
+    """[F008][S005] Keep display lookups request-local; never cache balances across requests."""
+    from .category_display import category_label_scope
+    started = perf_counter()
+    with category_label_scope(db):
+        result = _coach_list_students(db, user, coach_id)
+    log_event("[F008][S005] coach_roster_loaded", students=len(result), elapsed_ms=round((perf_counter() - started) * 1000))
+    return result
+
+
+def _coach_list_students(db: Session, user: AppUser, coach_id: int | None) -> list[CoachStudentBriefOut]:
     """[F003][S005]/[F008][S005] Coach roster — plain names; packages carry branch + usage."""
     cid = _resolve_coach_id_param(db, user, coach_id)
     deleted_e = _deleted_course_enrollment_ids()
@@ -11528,18 +11574,20 @@ def coach_list_students(
         .all()
     )
     by_student: dict[int, CoachStudentBriefOut] = {}
-    # [F003][S005] Per-package lesson usage comes from attendance rows on that course package.
-    enr_ids = [enr.id for enr in rows]
-    used_by_course: dict[int, int] = {}
-    if enr_ids:
-        used_by_course = {
-            course_id: int(count)
-            for course_id, count in db.query(Attendance.course_id, func.count(Attendance.id))
-            .filter(Attendance.course_id.in_(enr_ids))
-            .group_by(Attendance.course_id)
-            .all()
-            if course_id is not None
-        }
+    # [F008][S005] Hydrate linked category rows once and retain strong references for this projection.
+    linked_ids = {row.legacy_category_enrollment_id for row in rows if row.legacy_category_enrollment_id}
+    categories = {row.id: row for row in db.query(CategoryEnrollment)
+        .options(joinedload(CategoryEnrollment.course_category)).filter(CategoryEnrollment.id.in_(linked_ids)).all()} if linked_ids else {}
+    db.info["category_display_scope"]["links"] = categories
+    legacy_audits: dict[int, list] = {}
+    legacy_cutoffs: dict[int, list] = {}
+    if linked_ids:
+        for audit in db.query(AuditLog).filter(AuditLog.student_id.in_({row.student_id for row in rows}),
+            AuditLog.action.in_(["category_prior_lessons_import", "category_enrollment_create"])).order_by(AuditLog.id).all():
+            legacy_audits.setdefault(audit.student_id, []).append(audit)
+        for row in db.query(CourseEnrollment.id, CourseEnrollment.created_at, CourseEnrollment.legacy_category_enrollment_id).filter(
+            CourseEnrollment.legacy_category_enrollment_id.in_(linked_ids)).all():
+            legacy_cutoffs.setdefault(row.legacy_category_enrollment_id, []).append(row)
     # [F003][S007] Legacy packages expose the paper 已上 count alongside the schedulable lessons.
     legacy_prior_by_course: dict[int, int] = {}
     legacy_by_student: dict[int, list[CourseEnrollment]] = {}
@@ -11547,28 +11595,29 @@ def coach_list_students(
         if enr.legacy_category_enrollment_id:
             legacy_by_student.setdefault(enr.student_id, []).append(enr)
     for sid, legacy_rows in legacy_by_student.items():
-        prior_map = _category_prior_lessons_by_enrollment(db, sid)
         student_row = db.get(Student, sid)
         for legacy_enr in legacy_rows:
             cat_id = int(legacy_enr.legacy_category_enrollment_id or 0)
             # [F003][S005] Only the imported shell owns paper usage; linked renewals start fresh.
-            legacy_prior_by_course[legacy_enr.id] = (
-                legacy_package_facts(db, legacy_enr)["prior"]
-                if course_payment_state(legacy_enr).get("legacy_category")
-                else 0
-            )
+            facts = legacy_package_facts(db, legacy_enr, category=categories.get(cat_id),
+                cutoff_rows=legacy_cutoffs.get(cat_id, []), audit_rows=legacy_audits.get(sid, [])) if course_payment_state(legacy_enr).get("legacy_category") else None
+            legacy_prior_by_course[legacy_enr.id] = facts["prior"] if facts else 0
             # [F004][S002] Heal shell totals on roster load so Package 進度 總 matches 帳面.
-            if student_row is not None and not _is_deleted(db, "course_enrollments", legacy_enr.id):
-                cat_row = db.get(CategoryEnrollment, cat_id)
-                if cat_row is not None:
-                    _sync_legacy_shell_total_lessons(db, legacy_enr, cat_row, student_row)
-        db.commit()
+            if student_row is not None and facts is not None:
+                # [F008][S005] Rows already exclude deleted courses; reuse identical legacy facts.
+                remaining = max(0, facts["total"] - facts["prior"])
+                if cat_id in categories and int(legacy_enr.total_lessons or 0) != remaining:
+                    legacy_enr.total_lessons = remaining
+    # [F008][S005] Flush repairs once; retain hydrated rows until projection is complete.
+    repaired = bool(db.dirty)
+    db.flush()
+    credit_meta, redeemed_by_course = _coach_roster_credit_batch(db, rows)
     for enr in rows:
         st = enr.student
         pending = not enr.coach_time_confirmed
         # [F003][S005] Student name stays plain; branch lives on each package row.
         total = float(enr.total_lessons or 0)
-        redeemed = course_redeemed_credits(db, enr)
+        redeemed = redeemed_by_course[enr.id]
         pay_status, inst_status, _, _ = _coach_payment_summary(db, enr, st)
         next_no, next_reminder = _next_unpaid_installment_meta(enr)
         # [F003][S005] Resolve money once per package, keeping roster and detail values consistent.
@@ -11592,7 +11641,7 @@ def coach_list_students(
             amount_paid=money_facts["amount_paid"],
         )
         if st.id not in by_student:
-            bal, avail, durations = _student_lesson_credit_meta(db, st.id)
+            bal, avail, durations = credit_meta[st.id]
             by_student[st.id] = CoachStudentBriefOut(
                 student_id=st.id,
                 full_name=coach_student_name(st),
@@ -11657,7 +11706,11 @@ def coach_list_students(
                     remaining_from_paper=max(0, cat.total_lessons - prior),
                 )
             )
-    return sorted(by_student.values(), key=lambda r: (r.full_name.lower(), r.student_id))
+    result = sorted(by_student.values(), key=lambda r: (r.full_name.lower(), r.student_id))
+    # [F008][S005] Preserve legacy repair persistence without expiring rows inside the loop.
+    if repaired:
+        db.commit()
+    return result
 
 
 @app.get("/api/coach/students/{student_id}", response_model=CoachStudentRecordOut)
