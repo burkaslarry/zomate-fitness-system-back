@@ -4222,17 +4222,22 @@ def public_student_search(q: str = "", db: Session = Depends(get_db)) -> list[di
         .limit(25)
         .all()
     )
-    return [
-        {
+    # [F003][S001] Search labels identify the linked primary members without exposing their contacts.
+    out = []
+    for s in rows:
+        groups = partner_category_enrollment_mirrors(db, s.id)
+        out.append({
             "id": s.id,
             "full_name": s.full_name,
             "phone": s.phone,
             "lesson_balance": _lesson_balance_sum(db, s.id),
             # [F003][S001] A partner's personal ledger is not the shared package balance.
-            "has_shared_package": bool(partner_category_enrollment_mirrors(db, s.id)),
-        }
-        for s in rows
-    ]
+            "has_shared_package": bool(groups),
+            "shared_primary_names": list(dict.fromkeys(
+                group.primary_student.full_name for group in groups if group.primary_student
+            )),
+        })
+    return out
 
 
 # [F003][S001]

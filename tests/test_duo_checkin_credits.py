@@ -39,6 +39,10 @@ def test_partner_picker_and_shared_debit_once(db_session, monkeypatch):
     assert option["shared_package"] is True
     assert option["remaining_lessons"] == 10
     assert option["primary_student_name"] == payer.full_name
+    # [F003][S001] SQLite fixture supplies PostgreSQL's name-normalization function for public search.
+    db_session.connection().connection.create_function("regexp_replace", 4, lambda value, *args: value)
+    result = main.public_student_search(partner.phone, db_session)
+    assert result[0]["shared_primary_names"] == [payer.full_name]
     assert [r["course_id"] for r in main.public_student_today_lessons(partner.id, db_session)] == [course.id]
     assert main.resolve_checkin_pin_context(db_session, partner, course.checkin_pin)[0].id == course.id
     main.perform_lesson_checkin(db_session, partner, "qr_pin", resolved_enrollment=course)

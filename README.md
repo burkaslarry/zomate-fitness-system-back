@@ -1,5 +1,8 @@
 # Zomate Fitness Backend
 
+`[F003][S001]` Partner search exposes linked primary names (no primary contact details) for shared-credit labels.
+第二位學生搜尋結果提供配對主學生姓名，供共用堂數提示顯示。
+
 `[F002][S003][F003][S001]` Public check-in choices expose each course's remaining
 credits, the linked primary student's name, and whether it is shared. Partner search results
 flag shared packages instead of treating a zero personal ledger as zero shared credit.
