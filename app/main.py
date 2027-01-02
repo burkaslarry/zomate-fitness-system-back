@@ -4228,6 +4228,8 @@ def public_student_search(q: str = "", db: Session = Depends(get_db)) -> list[di
             "full_name": s.full_name,
             "phone": s.phone,
             "lesson_balance": _lesson_balance_sum(db, s.id),
+            # [F003][S001] A partner's personal ledger is not the shared package balance.
+            "has_shared_package": bool(partner_category_enrollment_mirrors(db, s.id)),
         }
         for s in rows
     ]
@@ -4281,6 +4283,11 @@ def public_student_today_lessons(
             out.append(
                 {
                     "course_id": enr.id,
+                    # [F002][S003] Shared package availability comes from the payer's course, not partner credit.
+                    "remaining_lessons": max(0, float(enr.total_lessons) - course_redeemed_credits(db, enr)),
+                    "shared_package": enr.student_id != student.id,
+                    # [F002][S003] Identify only this linked package's primary member, never an inferred name match.
+                    "primary_student_name": enr.student.full_name if enr.student_id != student.id else None,
                     "title": enrollment_display_title(db, enr) or "Course",
                     "coach_name": coach.full_name if coach else "—",
                     "branch_name": enr.branch.name if enr.branch else None,

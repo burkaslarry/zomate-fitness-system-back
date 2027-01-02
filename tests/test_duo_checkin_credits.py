@@ -34,6 +34,11 @@ def _duo(db, monkeypatch):
 def test_partner_picker_and_shared_debit_once(db_session, monkeypatch):
     """[F002][S003] Either member selects the same course; two attendance rows consume one credit."""
     payer, partner, course = _duo(db_session, monkeypatch)
+    # [F003][S001] The zero-credit partner sees the payer's package capacity without moving credit.
+    option = main.public_student_today_lessons(partner.id, db_session)[0]
+    assert option["shared_package"] is True
+    assert option["remaining_lessons"] == 10
+    assert option["primary_student_name"] == payer.full_name
     assert [r["course_id"] for r in main.public_student_today_lessons(partner.id, db_session)] == [course.id]
     assert main.resolve_checkin_pin_context(db_session, partner, course.checkin_pin)[0].id == course.id
     main.perform_lesson_checkin(db_session, partner, "qr_pin", resolved_enrollment=course)

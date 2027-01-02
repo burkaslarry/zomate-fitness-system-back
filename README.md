@@ -1,5 +1,10 @@
 # Zomate Fitness Backend
 
+`[F002][S003][F003][S001]` Public check-in choices expose each course's remaining
+credits, the linked primary student's name, and whether it is shared. Partner search results
+flag shared packages instead of treating a zero personal ledger as zero shared credit.
+1:2 第二位學生簽到選項使用主學生套餐餘堂；不轉移堂數、不更改共同簽到只扣一次規則。
+
 `[F008][S005]` Coach roster batches ledger balances, booked slots, overrides, attendance and legacy paper facts. Legacy shell repairs flush once and commit after projection only when changed, avoiding per-student ORM expiration. No cross-request balance cache; response and access rules unchanged. 教練名單批次讀取堂數、預約及舊套票資料，避免逐學生 commit 造成重查；不使用跨請求結餘快取，保留原有回傳及權限。Regression: `tests/test_coach_student_payload.py`.
 
 `[F004][S002]` Later coach installment proofs require a valid collection branch and
